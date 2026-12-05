@@ -244,9 +244,12 @@ so the installed dependency tree remains valid. Replace the legacy cast
 dependency when a maintained compatible client is selected; do not downgrade
 `protobufjs` to satisfy the stale range.
 
-The `ws` overrides preserve the major line expected by each consumer while
-raising each line to a patched release. Avoid a global `ws` major override,
-which would make Expo/React Native tooling invalid.
+The scoped `ws` overrides preserve the major line expected by each consumer
+while raising the 7.x consumers to patched `7.5.14` and the Expo/React Native
+tooling to patched 8.x releases. Avoid a global `ws` major override, which
+would make Expo/React Native tooling invalid. Owner: repository dependency
+maintainers. Remove the 7.x overrides when each consumer's own range resolves
+to a patched release and the lockfile no longer needs the pins.
 
 The mobile color extraction package follows `node-vibrant`'s browser entry in
 the supported web path, so the unused Node/Jimp adapter is replaced with the
