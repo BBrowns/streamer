@@ -19,7 +19,7 @@ Bind completion evidence to the exact task-owned files and run the smallest repo
 3. Run new or changed behavior red-green at the nearest stable boundary. Read [references/testing.md](references/testing.md) when choosing or repairing non-trivial tests.
 4. Before launching the focused or final bundle, inspect the planned commands for generated files and local services they require.
 
-   - For a direct `npm run typecheck --workspace=server`, first generate Prisma Client with `npm run db:generate --workspace=server`. The server test command already generates it through npm's `pretest` lifecycle.
+   - Check generated prerequisites across workspace boundaries, not only in the workspace named by a command. Mobile typecheck consumes the server's generated Prisma types, so run `npm run db:generate --workspace=server` before the bundle after a clean install. Direct server typecheck needs the same generation; server tests already generate it through npm's `pretest` lifecycle.
    - Before server tests that use Testcontainers, run `docker info` with the active Docker context or `DOCKER_HOST` configured for the project. This only checks daemon reachability; it does not establish that Testcontainers can pull images or start the suite. A passing server test run is still required. The preflight does not start Docker, create or configure a database, or substitute a development database for the isolated test database.
    - Resolve missing prerequisites before starting an aggregate run: the runner stops at the first failed command. If a prerequisite is unavailable and you leave the bundle unstarted, record its checks as `not-run` with the prerequisite reason in the Gauntlet check inventory. Record the exact command and result of any independent checks you run separately; leave the others `not-run` until executed.
 
@@ -32,6 +32,7 @@ Bind completion evidence to the exact task-owned files and run the smallest repo
 6. For cross-workspace, shared contract, native, security, dependency, or release-level work, run `--final`. The generated receipt fingerprints the supplied files and records every command result.
 7. Add environment-dependent evidence only when actually run. Browser/simulator/preflight output does not prove real-device playback, casting, downloads, accessibility, signing, or packaged release behavior.
 8. For a development task in the Gauntlet workflow, have Codex snapshot the task-owned files before checks and build the review package from the plan, each receipt/attempt, available structured runner output, and required checks. Keep failed, skipped, planned, and not-run checks in the inventory. Annotate mock-handler, real browser interaction, native, and external evidence separately, with the source and whether the classification was inferred or manually observed. Take the independent source-first review before exposing draft delivery or Gauntlet labels; bind its final disposition to the current candidate, task, evidence, and claims. A missing reviewer is `not-run`. Preserve old candidate reports and allow no more than one review-driven repair round.
+   After phase 2, record the completed reviewer disposition in the Gauntlet input and regenerate the final report. A saved reviewer response alone does not complete the report: if the latest output still says `review.state: not-run` or reports `SEMANTIC_REVIEW`, reconcile the missing binding before claiming review completion. Preserve the original phase-1 identities.
 
 ## Claims
 
@@ -39,6 +40,7 @@ Bind completion evidence to the exact task-owned files and run the smallest repo
 - A pass for an old fingerprint does not cover changed content.
 - A skipped check stays skipped with a reason and residual risk.
 - A completed review is not a project-check pass and may still have open findings.
+- Report test counts and detailed command outcomes only when they are present in evidence bound to the current candidate; omit counts that are absent from receipts or structured runner output.
 - A mock callback does not establish an end-to-end browser, native, or external flow, regardless of a broad scope label.
 - Tests prove behavior only when the relevant failure was observed or a characterization contract was established before refactoring.
 
