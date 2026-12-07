@@ -31,7 +31,13 @@ Bind completion evidence to the exact task-owned files and run the smallest repo
 
 6. For cross-workspace, shared contract, native, security, dependency, or release-level work, run `--final`. The generated receipt fingerprints the supplied files and records every command result.
 7. Add environment-dependent evidence only when actually run. Browser/simulator/preflight output does not prove real-device playback, casting, downloads, accessibility, signing, or packaged release behavior.
-8. For a development task in the Gauntlet workflow, have Codex snapshot the task-owned files before checks and build the review package from the plan, each receipt/attempt, available structured runner output, and required checks. Keep failed, skipped, planned, and not-run checks in the inventory. Annotate mock-handler, real browser interaction, native, and external evidence separately, with the source and whether the classification was inferred or manually observed. Take the independent source-first review before exposing draft delivery or Gauntlet labels; bind its final disposition to the current candidate, task, evidence, and claims. A missing reviewer is `not-run`. Preserve old candidate reports and allow no more than one review-driven repair round.
+8. For Gauntlet work:
+
+   - Snapshot task-owned files before checks. Build the package from the plan, each receipt/attempt, structured output, and required checks. Keep failed, skipped, planned, and not-run checks visible. Annotate mock-handler, real browser interaction, native, and external evidence separately, with source and whether classification was inferred or observed.
+   - Take independent source-first review before exposing draft or Gauntlet labels; bind the result to candidate, task, evidence, and claims. A missing reviewer is `not-run`.
+   - Phase 1 gets a separate source-only handoff with the four `phase1-bindings.json` entries: task/clarifications, candidate diff/source, check inventory, and evidence. Inspect its file list and contents. Do not send the whole run directory, aggregate `gauntlet-input.json`, draft, or final report; broad searches can expose delivery material. After the reviewer records all identities and the source assessment, provide draft and Gauntlet output for phase 2.
+   - Use `reviewBindings()` or generated `phase1-bindings.json` for identity. Never compare composite digests to raw per-file SHA-256. Preserve old reports and allow at most one review-driven repair round.
+
    After phase 2, record the completed reviewer disposition in the Gauntlet input and regenerate the final report. A saved reviewer response alone does not complete the report: if the latest output still says `review.state: not-run` or reports `SEMANTIC_REVIEW`, reconcile the missing binding before claiming review completion. Preserve the original phase-1 identities.
 
 ## Claims
