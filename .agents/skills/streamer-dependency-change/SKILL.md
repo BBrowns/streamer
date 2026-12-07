@@ -9,6 +9,8 @@ Read the [portable core](../../skill-library/dependency-change/SKILL.md) and app
 
 ## Project Constraints
 
+- Before changing dependencies for a security batch, inventory the currently open alerts against the default-branch manifest and lockfile: affected package entries and paths, proposed fixed versions, parent package ranges, and overlapping dependency trees. Group alerts that share a lockfile and compatible validation boundary into one remediation branch/PR so each merge does not force the maintainer to refresh the remaining lockfile PRs.
+- Treat an override that crosses a parent's declared range or major API as a compatibility migration, not a lockfile-only fix. Inspect every affected parent's engine/range and call site, then test the target API through its full lifecycle, including stream completion, checksum failure, cancellation/error handling, and cleanup where applicable. If parent adapters or patches are required, keep them with the override and regression tests in the same PR; split only for a real ownership boundary or unresolved compatibility, and state any merge dependency.
 - Use Context Hub first for curated API references; otherwise use Context7 with the exact library version. Read release notes and migrations before choosing the target.
 - Preserve the repository's Node/npm requirements, Expo/React Native, Electron, native architecture, peer dependencies, and supported platforms. Read [dependency security policy](../../../docs/DEPENDENCY_SECURITY.md).
 - For an exact manifest pin, verify the lockfile workspace specifier matches the manifest string exactly and the resolved lock entry has that version; a resolved-version-only check misses range drift.

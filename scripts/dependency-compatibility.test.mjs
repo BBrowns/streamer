@@ -1,8 +1,19 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  createReadStream,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
+import { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 
@@ -195,7 +206,7 @@ test("Minimatch 11 keeps the imports used by Expo and Electron tooling", () => {
     typeof require("@electron/universal").makeUniversalApp,
     "function",
   );
-  assert.equal(universalOverride["minimatch@^9.0.0"], "11.0.9");
+  assert.equal(universalOverride["minimatch@^9.0.0"], "11.0.10");
   assert.equal(universalOverride.minimatch, undefined);
 
   for (const parent of [
@@ -212,8 +223,14 @@ test("Minimatch 11 keeps the imports used by Expo and Electron tooling", () => {
   }
 });
 
-test("Dependabot-targeted lockfile entries stay outside affected ranges", () => {
+test("Dependabot-targeted lockfile entries stay on patched compatible versions", () => {
   const { packages } = readLockfile();
+  const expected = {
+    glob: "14.0.8",
+    minimatch: "11.0.10",
+    tar: "8.1.3",
+    terser: "5.51.4",
+  };
   const installed = (name) =>
     Object.entries(packages)
       .filter(
@@ -222,6 +239,9 @@ test("Dependabot-targeted lockfile entries stay outside affected ranges", () => 
           path.endsWith(`/node_modules/${name}`),
       )
       .map(([path, info]) => ({ path, version: info.version }));
+  const assertExactTopLevelVersion = (name) => {
+    assert.equal(packages[`node_modules/${name}`]?.version, expected[name]);
+  };
   const assertNoAffected = (name, range) => {
     const entries = installed(name);
     assert.ok(entries.length > 0, `expected ${name} in the lockfile`);
@@ -232,10 +252,262 @@ test("Dependabot-targeted lockfile entries stay outside affected ranges", () => 
     );
   };
 
-  assertNoAffected("glob", ">=9.0.0 <=14.0.1");
-  assertNoAffected("minimatch", ">=7.0.0 <11.0.1");
+  for (const name of Object.keys(expected)) assertExactTopLevelVersion(name);
+  assertNoAffected("glob", ">=9.0.0 <14.0.6");
+  assertNoAffected("minimatch", ">=7.0.0 <11.0.10");
   assertNoAffected("fast-uri", ">=3.0.0 <3.1.9");
   assertNoAffected("stream-json", ">=2.0.0 <=3.6.0");
+});
+
+test("tar 8 keeps the archive consumers on one supported extraction API", () => {
+  const rootTar = require("tar");
+  for (const consumer of ["app-builder-lib", "cmake-js", "node-gyp"]) {
+    const consumerRequire = createRequire(require.resolve(consumer));
+    const consumerTar = consumerRequire("tar");
+    assert.equal(consumerTar, rootTar, `${consumer} must resolve the root tar`);
+    assert.equal(typeof consumerTar.extract, "function");
+  }
+});
+
+test("cmake-js verifies archives and cleans staging after download failures", async () => {
+  const tar = require("tar");
+  const Downloader = require("cmake-js/lib/downloader");
+  const sourceDirectory = mkdtempSync(join(tmpdir(), "streamer-cmake-tar-"));
+  const outputDirectory = mkdtempSync(join(tmpdir(), "streamer-cmake-out-"));
+  const tempDirectoryRoot = mkdtempSync(
+    join(tmpdir(), "streamer-cmake-staging-")
+  );
+  const originalTempDir = process.env.TMPDIR;
+  const archivePath = join(sourceDirectory, "fixture.tgz");
+  const payload = "cmake-js tar extraction fixture";
+  writeFileSync(join(sourceDirectory, "fixture.txt"), payload);
+
+  process.env.TMPDIR = tempDirectoryRoot;
+  try {
+    await tar.create(
+      { cwd: sourceDirectory, file: archivePath, gzip: true },
+      ["fixture.txt"],
+    );
+    const downloader = new Downloader();
+    const checksum = createHash("sha256")
+      .update(readFileSync(archivePath))
+      .digest("hex");
+    downloader.downloadToStream = async (_url, destination) => {
+      const source = createReadStream(archivePath);
+      await new Promise((resolvePromise, rejectPromise) => {
+        source.once("error", rejectPromise);
+        destination.once("error", rejectPromise);
+        destination.once("finish", resolvePromise);
+        source.pipe(destination);
+      });
+      return checksum;
+    };
+
+    await downloader.downloadTgz("https://example.invalid/fixture.tgz", {
+      cwd: outputDirectory,
+    });
+
+    assert.equal(readFileSync(join(outputDirectory, "fixture.txt"), "utf8"), payload);
+    assert.deepEqual(readdirSync(tempDirectoryRoot), []);
+
+    const mismatchDirectory = mkdtempSync(
+      join(sourceDirectory, "streamer-cmake-mismatch-"),
+    );
+    try {
+      await assert.rejects(
+        downloader.downloadTgz("https://example.invalid/fixture.tgz", {
+          cwd: mismatchDirectory,
+          hash: "sha256",
+          sum: "0".repeat(64),
+        }),
+        /sum of download .* mismatch!/,
+      );
+      assert.equal(existsSync(join(mismatchDirectory, "fixture.txt")), false);
+      assert.deepEqual(readdirSync(tempDirectoryRoot), []);
+    } finally {
+      rmSync(mismatchDirectory, { recursive: true, force: true });
+    }
+
+    const interruptedError = new Error("cmake-js download interrupted");
+    downloader.downloadToStream = async (_url, destination) => {
+      const failed = new Promise((_, rejectPromise) => {
+        destination.once("error", rejectPromise);
+      });
+      destination.write(Buffer.from("partial archive"));
+      destination.destroy(interruptedError);
+      return failed;
+    };
+    await assert.rejects(
+      downloader.downloadTgz("https://example.invalid/interrupted.tgz", {
+        cwd: outputDirectory,
+      }),
+      /cmake-js download interrupted/,
+    );
+    assert.deepEqual(readdirSync(tempDirectoryRoot), []);
+  } finally {
+    if (originalTempDir === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = originalTempDir;
+    rmSync(sourceDirectory, { recursive: true, force: true });
+    rmSync(outputDirectory, { recursive: true, force: true });
+    rmSync(tempDirectoryRoot, { recursive: true, force: true });
+  }
+});
+
+test("node-gyp preserves streamed checksum validation with tar 8", async () => {
+  const nodeGypEntry = require.resolve("node-gyp");
+  const nodeGypDirectory = dirname(nodeGypEntry);
+  const installPath = resolve(nodeGypDirectory, "install.js");
+  const downloadPath = resolve(nodeGypDirectory, "download.js");
+  const processRelease = require(resolve(nodeGypDirectory, "process-release.js"));
+  const packageInfo = JSON.parse(
+    readFileSync(resolve(nodeGypDirectory, "../package.json"), "utf8"),
+  );
+  const fixtureDirectory = mkdtempSync(join(tmpdir(), "streamer-node-gyp-tar-"));
+  const archiveRoot = mkdtempSync(join(fixtureDirectory, "headers-root-"));
+  const release = processRelease([], { opts: {} }, process.version, process.release);
+  const archiveName = basename(release.tarballUrl);
+  const archiveDirectoryName = archiveName.replace(/\.tar\.gz$/, "");
+  const headersDirectory = join(archiveRoot, archiveDirectoryName, "include");
+  const archivePath = join(fixtureDirectory, archiveName);
+  const devDirectory = join(fixtureDirectory, "dev");
+  const originalInstallModule = require.cache[installPath];
+  const originalDownloadModule = require.cache[downloadPath];
+  const originalTempDir = process.env.TMPDIR;
+  let interruptArchiveStream = false;
+
+  mkdirSync(headersDirectory, { recursive: true });
+  writeFileSync(join(headersDirectory, "node.h"), "node-gyp tar fixture");
+
+  process.env.TMPDIR = fixtureDirectory;
+  try {
+    await require("tar").create(
+      { cwd: archiveRoot, file: archivePath, gzip: true },
+      [archiveDirectoryName],
+    );
+    const checksum = createHash("sha256")
+      .update(readFileSync(archivePath))
+      .digest("hex");
+    let advertisedChecksum = checksum;
+    const download = async (_gyp, url) => {
+      if (url === release.shasumsUrl) {
+        return {
+          status: 200,
+          text: async () => `${advertisedChecksum}  ${archiveName}\n`,
+        };
+      }
+      assert.equal(url, release.tarballUrl);
+      if (interruptArchiveStream) {
+        const body = new Readable({
+          read() {
+            this.push(Buffer.from("partial archive"));
+            this.destroy(new Error("node-gyp archive stream interrupted"));
+          },
+        });
+        return { status: 200, body };
+      }
+      return { status: 200, body: createReadStream(archivePath) };
+    };
+
+    require.cache[downloadPath] = {
+      id: downloadPath,
+      filename: downloadPath,
+      loaded: true,
+      exports: { download },
+    };
+    delete require.cache[installPath];
+    const install = require(installPath);
+    await install(
+      {
+        opts: {},
+        devDir: devDirectory,
+        package: packageInfo,
+        version: packageInfo.version,
+        commands: { remove: async () => {} },
+        todo: [],
+      },
+      [],
+    );
+
+    const installedHeader = join(devDirectory, release.versionDir, "include", "node.h");
+    const installedVersion = join(devDirectory, release.versionDir, "installVersion");
+    assert.equal(readFileSync(installedHeader, "utf8"), "node-gyp tar fixture");
+    assert.equal(
+      readFileSync(installedVersion, "utf8"),
+      `${packageInfo.installVersion}\n`,
+    );
+    assert.deepEqual(
+      readdirSync(fixtureDirectory).filter((entry) =>
+        entry.startsWith("node-gyp-tmp-"),
+      ),
+      [],
+    );
+
+    const invalidDevDirectory = join(fixtureDirectory, "invalid-dev");
+    advertisedChecksum = "0".repeat(64);
+    await assert.rejects(
+      install(
+        {
+          opts: {},
+          devDir: invalidDevDirectory,
+          package: packageInfo,
+          version: packageInfo.version,
+          commands: { remove: async () => {} },
+          todo: [],
+        },
+        [],
+      ),
+      /not match remote/,
+    );
+    assert.equal(
+      existsSync(
+        join(invalidDevDirectory, release.versionDir, "include", "node.h"),
+      ),
+      false,
+    );
+    assert.deepEqual(
+      readdirSync(fixtureDirectory).filter((entry) =>
+        entry.startsWith("node-gyp-tmp-"),
+      ),
+      [],
+    );
+
+    const interruptedDevDirectory = join(fixtureDirectory, "interrupted-dev");
+    interruptArchiveStream = true;
+    await assert.rejects(
+      install(
+        {
+          opts: {},
+          devDir: interruptedDevDirectory,
+          package: packageInfo,
+          version: packageInfo.version,
+          commands: { remove: async () => {} },
+          todo: [],
+        },
+        [],
+      ),
+      /node-gyp archive stream interrupted/,
+    );
+    assert.equal(
+      existsSync(
+        join(interruptedDevDirectory, release.versionDir, "include", "node.h"),
+      ),
+      false,
+    );
+    assert.deepEqual(
+      readdirSync(fixtureDirectory).filter((entry) =>
+        entry.startsWith("node-gyp-tmp-"),
+      ),
+      [],
+    );
+  } finally {
+    if (originalTempDir === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = originalTempDir;
+    if (originalInstallModule) require.cache[installPath] = originalInstallModule;
+    else delete require.cache[installPath];
+    if (originalDownloadModule) require.cache[downloadPath] = originalDownloadModule;
+    else delete require.cache[downloadPath];
+    rmSync(fixtureDirectory, { recursive: true, force: true });
+  }
 });
 
 test("the stream-json override only serves migrated Detox and Bunyamin consumers", () => {
