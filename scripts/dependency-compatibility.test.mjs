@@ -297,13 +297,15 @@ test("Bunyamin CommonJS and ESM trace merging preserves array records", async ()
   }
 });
 
-test("React Native resolves its compatible Metro toolchain without image-size", () => {
+test("React Native and Expo resolve their supported Metro toolchains without image-size", () => {
   const lockfile = readLockfile();
   const reactNative = lockfile.packages["node_modules/react-native"];
   const metroConfig =
     lockfile.packages["node_modules/@react-native/metro-config"];
   const metro = lockfile.packages["node_modules/metro"];
   const metroConfigPackage = lockfile.packages["node_modules/metro-config"];
+  const expoMetro = lockfile.packages["node_modules/@expo/metro"];
+  const expoMetroConfig = lockfile.packages["node_modules/@expo/metro-config"];
   const metroNodes = Object.entries(lockfile.packages).filter(
     ([path]) =>
       path === "node_modules/metro" || path.endsWith("/node_modules/metro"),
@@ -318,6 +320,8 @@ test("React Native resolves its compatible Metro toolchain without image-size", 
   assert.ok(metroConfig);
   assert.ok(metro);
   assert.ok(metroConfigPackage);
+  assert.ok(expoMetro);
+  assert.ok(expoMetroConfig);
   const reactNativeLine = `~${semver.major(reactNative.version)}.${semver.minor(reactNative.version)}.0`;
   assert.ok(semver.satisfies(metroConfig.version, reactNativeLine));
   assert.ok(
@@ -329,10 +333,19 @@ test("React Native resolves its compatible Metro toolchain without image-size", 
   assert.ok(
     semver.satisfies(metro.version, reactNative.dependencies["metro-runtime"]),
   );
+  assert.ok(
+    semver.satisfies(
+      expoMetro.version,
+      expoMetroConfig.dependencies["@expo/metro"],
+    ),
+  );
+  assert.equal(expoMetro.dependencies["metro-runtime"], expoMetro.dependencies.metro);
   assert.ok(metroNodes.length > 0);
+  // Expo's supported config can ship Metro 0.88 alongside React Native's
+  // Metro 0.87. Keep both dependency edges explicit and reject any third line.
   assert.deepEqual(
-    [...new Set(metroNodes.map(([, info]) => info.version))],
-    [metro.version],
+    [...new Set(metroNodes.map(([, info]) => info.version))].sort(),
+    [...new Set([metro.version, expoMetro.dependencies.metro])].sort(),
   );
   assert.deepEqual(imageSizeNodes, []);
 });
