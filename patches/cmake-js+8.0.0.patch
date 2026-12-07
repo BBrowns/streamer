@@ -1,0 +1,48 @@
+diff --git a/node_modules/cmake-js/lib/downloader.js b/node_modules/cmake-js/lib/downloader.js
+index 6f14b20..4e69fae 100644
+--- a/node_modules/cmake-js/lib/downloader.js
++++ b/node_modules/cmake-js/lib/downloader.js
+@@ -1,7 +1,8 @@
+ 'use strict'
+ const crypto = require('crypto')
+ const { Readable } = require('node:stream')
+-const zlib = require('zlib')
++const os = require('os')
++const path = require('path')
+ const tar = require('tar')
+ const fs = require('fs')
+ const CMLog = require('./cmLog')
+@@ -79,15 +80,25 @@ class Downloader {
+ 		return sum
+ 	}
+ 	async downloadTgz(url, options) {
+-		if (typeof options === 'string') {
+-			options.cwd = options
++		const extractOptions = typeof options === 'string' ? { cwd: options } : (options || {})
++		const { hash, ...tarOptions } = extractOptions
++		const tempDirectory = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'cmake-js-tar-'))
++		const tarballPath = path.join(tempDirectory, 'download.tgz')
++		const output = fs.createWriteStream(tarballPath, { flags: 'wx', mode: 0o600 })
++		try {
++			const sum = await this.downloadToStream(url, output, hash)
++			this.testSum(url, sum, extractOptions)
++			await tar.extract({ ...tarOptions, file: tarballPath })
++			return sum
++		} finally {
++			if (!output.closed) {
++				await new Promise(resolve => {
++					output.once('close', resolve)
++					output.destroy()
++				})
++			}
++			await fs.promises.rm(tempDirectory, { recursive: true, force: true })
+ 		}
+-		const gunzip = zlib.createGunzip()
+-		const extractor = tar.extract(options)
+-		gunzip.pipe(extractor)
+-		const sum = await this.downloadToStream(url, gunzip, options.hash)
+-		this.testSum(url, sum, options)
+-		return sum
+ 	}
+ 	testSum(url, sum, options) {
+ 		if (options.hash && sum && options.sum && options.sum !== sum) {

@@ -515,6 +515,32 @@ Recheck consumer compatibility tests at that point. The Detox and Bunyamin
 parser patches remain until both upstream dependencies support stream-json 3.7+
 without their local API adapters.
 
+## December 2026 Dependabot Remediation
+
+The root lockfile resolves `glob@14.0.8`, `minimatch@11.0.10`,
+`tar@8.1.3`, and `terser@5.51.4`. Older glob 7/8 and Minimatch 3/5 copies
+remain scoped to consumers that require those APIs. The Node 26 toolchain
+satisfies tar 8's Node 22 minimum.
+
+`app-builder-lib` already uses tar's promise-based file extraction. The pinned
+`cmake-js@8.0.0` and `node-gyp@12.4.0` releases still use tar 7's stream
+extractor, so local patches adapt them to tar 8: cmake-js stages the compressed
+archive in a mode-0600 temporary directory, verifies its checksum before
+extracting, and removes the directory on success or failure; node-gyp passes
+its checksum transform through tar 8's `input` stream option and awaits the
+extractor. The compatibility tests exercise both consumers with a local
+archive, verify checksum failures do not install extracted files, simulate
+interrupted download streams, and assert staging directories are cleaned up.
+The cmake-js path temporarily uses disk space equal to the compressed archive.
+
+Sources: [tar 8 migration notes](https://github.com/isaacs/node-tar/blob/main/README.md)
+and [tar changelog](https://github.com/isaacs/node-tar/blob/main/CHANGELOG.md).
+
+Owner: repository dependency maintainers. Remove the tar override and the two
+consumer patches when their upstream releases declare and support tar 8's
+promise/input APIs. Recheck every consumer through `dependency:compatibility:test`
+and rerun the install-script policy and audit before removing the local paths.
+
 ## Upgrade Routine
 
 1. Switch to the pinned Node/npm versions.
