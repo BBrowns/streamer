@@ -461,7 +461,10 @@ test("Expo SDK58 mobile dependencies match the bundled native module matrix", ()
       bundledModules["jest-expo"],
     ),
   );
-  assert.equal(mobileRenderer.version, "1.3.1");
+  assert.equal(
+    mobileRenderer.version,
+    mobileManifest.devDependencies["test-renderer"],
+  );
   assert.ok(
     semver.satisfies(
       expoModulesCore.version,
