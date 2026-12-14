@@ -1,6 +1,6 @@
 diff --git a/node_modules/expo-updates/android/src/main/java/expo/modules/updates/UpdatesPackage.kt b/node_modules/expo-updates/android/src/main/java/expo/modules/updates/UpdatesPackage.kt
 --- a/node_modules/expo-updates/android/src/main/java/expo/modules/updates/UpdatesPackage.kt
 +++ b/node_modules/expo-updates/android/src/main/java/expo/modules/updates/UpdatesPackage.kt
-@@ -106 +106 @@
+@@ -114 +114 @@
 -        if (isRunningAndroidTest()) {
 +        if (isRunningAndroidTest() && !BuildConfig.USE_DEV_CLIENT) {

@@ -144,6 +144,15 @@ test("process changes select process checks without release gates", () => {
   assert.equal(plan.visualImpact, "no");
 });
 
+test("CI install tests run the process regression suite", () => {
+  const plan = buildVerificationPlan(["scripts/ci-install.test.mjs"]);
+
+  assert.deepEqual(plan.rules, ["process", "workflow-policy"]);
+  assert.ok(plan.focusedCommands.includes("npm run process:check:test"));
+  assert.ok(plan.focusedCommands.includes("npm run workflows:check"));
+  assert.equal(plan.visualImpact, "no");
+});
+
 test("the Streamer surface map returns stable library cases", () => {
   const plan = buildVerificationPlan(["apps/mobile/app/(tabs)/library.tsx"]);
 
