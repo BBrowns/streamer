@@ -33,6 +33,17 @@ security, native/toolchain, or process/workflow. Use the repository maintenance
 report for aggregate evidence and fetch only the first root failure from a
 failed CI run.
 
+Before a draft-to-ready transition, inspect the PR's draft state, auto-merge
+configuration, and merge-queue state. Read the relevant workflow triggers to
+learn whether required CI is skipped for drafts. Prefer an available CI route
+that leaves the PR's review and merge state alone. If making it ready is the
+only supported route, proceed only when no automatic merge/queue is active and
+the user's requested review state permits it; readiness is not permission to
+merge. If an automatic merge/queue is already active, preserve it and do not
+make the PR merge-eligible unless the user explicitly authorized that
+automatic merge. Report the missing checks and blocker instead of silently
+changing that state.
+
 Keep the base branch current before the final verification cycle. When several
 PRs target the same protected branch, update and verify them serially so a merge
 does not invalidate another PR's latest-SHA evidence. Stop once the required

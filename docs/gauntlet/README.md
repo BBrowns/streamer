@@ -87,6 +87,15 @@ niet beschikbaar is, registreer `not-run`; eigen beoordeling telt niet als
 onafhankelijke review. Nul bevindingen is geldig. Een afgeronde review kan
 tegelijk open bevindingen of niet-uitgevoerde projectcontroles hebben.
 
+Bij een retrospectief of handoff moeten primaire bronnen voor materiële
+historische claims al in het fase-1-bewijspakket staan. Dit geldt onder meer
+voor PR-status en -tijdlijn, merge-events, commit-SHA's en CI-resultaten.
+Bewaar de canonieke bron en het ophaalmoment bij het bewijsstuk. Fase 2 mag
+claims alleen als bevestigd beoordelen wanneer die bronnen in de gebonden
+inventaris staan; anders blijven de details expliciet onbevestigd. Een account
+in GitHub-eventmetadata bewijst niet welke persoon of integratie de actie
+initieerde.
+
 Bij `visualImpact: yes` is ook een aparte `visual_reviewer` met **verse context**
 vereist. Fase 1 legt voor die rol dezelfde vier bronidentiteiten vast, plus de
 contracthash en digest van de stabiele visual cases, voordat de reviewer de
@@ -107,6 +116,15 @@ voor de hele taak, niet per finding. Een P1 die in de verse visual review na die
 ronde nog bestaat blijft unresolved in het eindrapport; start geen tweede
 reparatie. Het definitieve oordeel moet passen bij de laatste kandidaat,
 opdracht, bewijsinventaris en opleverclaims. Gauntlet blijft adviserend.
+
+Een herstelpoging krijgt een nieuwe pogingmap. Hergebruik oude reviewbestanden
+of Gauntlet-rapporten niet als actuele beoordeling. Voer opnieuw brongebonden
+fase 1 uit, deel daarna pas het gecorrigeerde concept en de fase-1-uitvoer voor
+fase 2, leg de disposition vast en genereer het eindrapport opnieuw. Controleer
+dat de laatste review actueel en `completed` is, de herstelronden hoogstens één
+zijn en `SEMANTIC_REVIEW` ontbreekt. Behoud fase-1-identiteiten alleen wanneer
+de bijbehorende taak, kandidaat, bewijs en controle-inventaris ongewijzigd zijn;
+bereken ze opnieuw zodra een gebonden bron verandert.
 
 De packagebouwer leest eerdere `gauntlet-input.json`-bestanden in dezelfde
 run. Een nieuwe candidate na een complete risk- of visual review met actuele,

@@ -14,6 +14,7 @@ const rootPackage = JSON.parse(
 const lockfile = JSON.parse(
   readFileSync(new URL("../package-lock.json", import.meta.url), "utf8"),
 );
+const cmakeJsVersion = rootPackage.devDependencies["cmake-js"];
 
 test("reads the pinned npm version from package metadata", () => {
   assert.equal(
@@ -49,10 +50,16 @@ test("installs with scripts disabled and rebuilds only the approved native addon
   ]);
 });
 
-test("locks cmake-js for node-datachannel's no-prebuilt rebuild fallback", () => {
-  assert.equal(rootPackage.devDependencies["cmake-js"], "9.0.0");
-  assert.equal(lockfile.packages[""].devDependencies["cmake-js"], "9.0.0");
-  assert.equal(lockfile.packages["node_modules/cmake-js"].version, "9.0.0");
+test("locks the manifest's cmake-js pin for node-datachannel's rebuild fallback", () => {
+  assert.match(cmakeJsVersion, /^\d+\.\d+\.\d+$/);
+  assert.equal(
+    lockfile.packages[""].devDependencies["cmake-js"],
+    cmakeJsVersion,
+  );
+  assert.equal(
+    lockfile.packages["node_modules/cmake-js"].version,
+    cmakeJsVersion,
+  );
   assert.equal(lockfile.packages["node_modules/cmake-js"].dev, true);
 });
 
