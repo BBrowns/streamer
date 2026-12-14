@@ -1,0 +1,15 @@
+diff --git a/node_modules/test-exclude/index.js b/node_modules/test-exclude/index.js
+--- a/node_modules/test-exclude/index.js
++++ b/node_modules/test-exclude/index.js
+@@ -1,8 +1,9 @@
+ 'use strict';
+ 
+ const path = require('path');
+-const { promisify } = require('util');
+-const glob = promisify(require('glob'));
++const globModule = require('glob');
++const glob = globModule.glob;
++glob.sync = globModule.sync;
+ const minimatch = require('minimatch');
+ const { defaults } = require('@istanbuljs/schema');
+ const isOutsideDir = require('./is-outside-dir');
