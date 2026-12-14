@@ -809,6 +809,24 @@ const cell = (value) =>
   String(value ?? "unknown")
     .replaceAll("|", "\\|")
     .replaceAll("\n", " ");
+
+function evidenceReferences(value) {
+  const entries = Array.isArray(value) ? value : [value];
+  return entries
+    .map((entry) => {
+      if (typeof entry === "string") return entry;
+      if (!entry || typeof entry !== "object")
+        return String(entry ?? "unknown");
+
+      const path = typeof entry.path === "string" ? entry.path.trim() : "";
+      const selector =
+        typeof entry.selector === "string" ? entry.selector.trim() : "";
+      if (path && selector) return `${path} (${selector})`;
+      return path || selector || "unknown reference";
+    })
+    .join(", ");
+}
+
 function table(headers, rows) {
   return [headers, headers.map(() => "---"), ...rows]
     .map((row) => `| ${row.map(cell).join(" | ")} |`)
@@ -1006,7 +1024,7 @@ ${table(
     c.id,
     c.status,
     c.executionKind,
-    Array.isArray(c.evidence) ? c.evidence.join(", ") : c.evidence,
+    evidenceReferences(c.evidence),
   ]),
 )}
 

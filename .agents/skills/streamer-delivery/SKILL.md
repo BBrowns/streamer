@@ -9,7 +9,9 @@ Prepare intentional Git, review, CI, and release state from evidence bound to th
 
 ## Authorization
 
-Status, diff, local readiness, and draft text are read-only. Committing, rebasing published work, pushing, opening/updating a PR, merging, releasing, or changing external state requires the user's explicit request for that action.
+Status, diff, local readiness, and draft text are read-only. Committing, rebasing published work, pushing, opening/updating a PR, merging, releasing, or changing external state requires the user's explicit request for that action. A request to create/update a PR or run CI does not authorize enabling auto-merge, adding the PR to a merge queue, or merging it.
+
+Before changing a PR from draft to ready, inspect its current auto-merge and merge-queue state because readiness can make a pending automatic merge eligible. Preserve user-controlled settings: never enable or disable auto-merge, enqueue, or merge by inference. If auto-merge or a queue is active, do not make a readiness transition that could make the PR merge unless the user explicitly authorized that automatic merge; use an available non-merging CI trigger or leave the PR unchanged and report the exact blocker. Do not disable an existing setting without explicit authorization.
 
 ## Workflow
 

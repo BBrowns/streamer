@@ -1233,6 +1233,29 @@ test("a current two-phase independent review with zero findings is executed", ()
   assert.equal(result.checkInventory[1].status, "not-run");
 });
 
+test("renders check evidence references without dumping object metadata", () => {
+  const input = reviewableInput();
+  input.checkInventory[0].evidence = [
+    {
+      path: "artifacts/verification/process-check.json",
+      selector: "npm run process:check",
+      sha256: "private-evidence-digest",
+    },
+    { privateMetadata: "must not be rendered" },
+  ];
+
+  const report = renderReport(evaluate(input));
+
+  assert.match(
+    report,
+    /artifacts\/verification\/process-check\.json \(npm run process:check\)/,
+  );
+  assert.doesNotMatch(report, /\[object Object\]/);
+  assert.doesNotMatch(report, /private-evidence-digest/);
+  assert.doesNotMatch(report, /must not be rendered/);
+  assert.match(report, /unknown reference/);
+});
+
 test("review identity covers task, candidate, loaded evidence, inventory, and draft", () => {
   for (const mutate of [
     (input) => {
