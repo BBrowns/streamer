@@ -269,20 +269,18 @@ test("tar 8 keeps the archive consumers on one supported extraction API", () => 
   }
 });
 
-test("cmake-js verifies archives and cleans staging after download failures", async () => {
+test("cmake-js 9 verifies archives and cleans staging after download failures", async () => {
   const tar = require("tar");
   const Downloader = require("cmake-js/lib/downloader");
   const sourceDirectory = mkdtempSync(join(tmpdir(), "streamer-cmake-tar-"));
-  const outputDirectory = mkdtempSync(join(tmpdir(), "streamer-cmake-out-"));
-  const tempDirectoryRoot = mkdtempSync(
-    join(tmpdir(), "streamer-cmake-staging-")
-  );
-  const originalTempDir = process.env.TMPDIR;
+  const outputParent = mkdtempSync(join(tmpdir(), "streamer-cmake-out-"));
+  const outputDirectory = join(outputParent, "output");
+  mkdirSync(outputDirectory);
+  const stagedFile = `${resolve(outputDirectory)}.tgz.${process.pid}.tmp`;
   const archivePath = join(sourceDirectory, "fixture.tgz");
   const payload = "cmake-js tar extraction fixture";
   writeFileSync(join(sourceDirectory, "fixture.txt"), payload);
 
-  process.env.TMPDIR = tempDirectoryRoot;
   try {
     await tar.create(
       { cwd: sourceDirectory, file: archivePath, gzip: true },
@@ -292,7 +290,8 @@ test("cmake-js verifies archives and cleans staging after download failures", as
     const checksum = createHash("sha256")
       .update(readFileSync(archivePath))
       .digest("hex");
-    downloader.downloadToStream = async (_url, destination) => {
+    downloader.downloadToStream = async (_url, destination, hash) => {
+      assert.equal(hash, "sha256");
       const source = createReadStream(archivePath);
       await new Promise((resolvePromise, rejectPromise) => {
         source.once("error", rejectPromise);
@@ -305,13 +304,15 @@ test("cmake-js verifies archives and cleans staging after download failures", as
 
     await downloader.downloadTgz("https://example.invalid/fixture.tgz", {
       cwd: outputDirectory,
+      hash: "sha256",
+      sum: checksum,
     });
 
     assert.equal(readFileSync(join(outputDirectory, "fixture.txt"), "utf8"), payload);
-    assert.deepEqual(readdirSync(tempDirectoryRoot), []);
+    assert.equal(existsSync(stagedFile), false);
 
     const mismatchDirectory = mkdtempSync(
-      join(sourceDirectory, "streamer-cmake-mismatch-"),
+      join(outputParent, "streamer-cmake-mismatch-"),
     );
     try {
       await assert.rejects(
@@ -323,7 +324,10 @@ test("cmake-js verifies archives and cleans staging after download failures", as
         /sum of download .* mismatch!/,
       );
       assert.equal(existsSync(join(mismatchDirectory, "fixture.txt")), false);
-      assert.deepEqual(readdirSync(tempDirectoryRoot), []);
+      assert.equal(
+        existsSync(`${resolve(mismatchDirectory)}.tgz.${process.pid}.tmp`),
+        false,
+      );
     } finally {
       rmSync(mismatchDirectory, { recursive: true, force: true });
     }
@@ -343,13 +347,10 @@ test("cmake-js verifies archives and cleans staging after download failures", as
       }),
       /cmake-js download interrupted/,
     );
-    assert.deepEqual(readdirSync(tempDirectoryRoot), []);
+    assert.equal(existsSync(stagedFile), false);
   } finally {
-    if (originalTempDir === undefined) delete process.env.TMPDIR;
-    else process.env.TMPDIR = originalTempDir;
     rmSync(sourceDirectory, { recursive: true, force: true });
-    rmSync(outputDirectory, { recursive: true, force: true });
-    rmSync(tempDirectoryRoot, { recursive: true, force: true });
+    rmSync(outputParent, { recursive: true, force: true });
   }
 });
 
@@ -831,7 +832,7 @@ test("Expo Updates preserves Dev Client package loading in Android tests", () =>
   const lockfile = readLockfile();
   const expoUpdates = lockfile.packages["node_modules/expo-updates"];
   assert.ok(expoUpdates);
-  assert.equal(expoUpdates.version, "58.0.22");
+  assert.equal(expoUpdates.version, "58.0.23");
 
   const source = readFileSync(
     resolve(

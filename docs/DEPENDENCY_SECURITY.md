@@ -119,9 +119,9 @@ rebuild contract in the same reviewed dependency change.
 The published `node-datachannel` package keeps `cmake-js` in its development
 dependencies, although its rebuild fallback invokes that executable when no
 prebuilt binary is available. The root development manifest pins `cmake-js`
-8.0.0 so the existing targeted rebuild can resolve the fallback on every CI
+9.0.0 so the existing targeted rebuild can resolve the fallback on every CI
 platform. This uses only the `cmake-js rebuild` CLI from the native dependency;
-the repository's pinned Node 26 runtime meets the tool's Node 20+ requirement.
+the repository's pinned Node 26 runtime satisfies the tool's engine range.
 `cmake-js` has no install lifecycle script in the pinned release and does not
 need a new `allowScripts` approval. Remove the direct pin if `node-datachannel`
 ships the required build tool or no longer needs the CMake fallback for
@@ -184,12 +184,13 @@ major override:
   upstream. The compatibility tests cover chunked records, malformed JSONL,
   stream completion and trace merging in both module formats.
 
-The Expo Updates Android dev-client patch is retargeted to `58.0.22`, and the
-Expo Video Android/iOS patch is retargeted to `58.0.14` after applying each
-patch against the SDK58 package source. Remove either patch once an upstream
-update preserves the tested startup and playback behavior without it. Owner:
-mobile platform maintainers. Review these patches before the next release
-candidate.
+The Expo Updates Android dev-client patch was first applied to `58.0.22`; the
+December 2026 SDK 58 refresh retargets it to `58.0.23` after checking the
+published package source. The Expo Video Android/iOS patch is retargeted to
+`58.0.14` after applying it against the SDK58 package source. Remove either
+patch once an upstream update preserves the tested startup and playback
+behavior without it. Owner: mobile platform maintainers. Review these patches
+before the next release candidate.
 
 The React Native Google Cast config plugin defaults to the floating Gradle
 version `+`. The Android Cast SDK is pinned to `22.3.1`, the latest published
@@ -517,29 +518,53 @@ without their local API adapters.
 
 ## December 2026 Dependabot Remediation
 
+The mobile app uses `expo@58.1.3` within Expo SDK 58 and aligns its packages to
+that SDK matrix. React and React DOM remain at 19.3.0, React Native moves to
+0.88.2, Gesture Handler stays at 3.3.0, Reanimated at 4.7.1, Worklets at
+0.13.0, and Screens moves to 4.31.0. Expo Crypto, Dev Client, File System,
+Image, Network, Router, Sharing, and Splash Screen use the ranges bundled with
+this Expo release. SecureStore and StatusBar use `~58.0.4` and `~58.0.6`,
+WebBrowser uses `~58.1.0`, and Updates uses `~58.0.23`. The published Updates
+58.0.23 Android source still needs the local development-client test guard, so
+the patch remains version-pinned. Revisit it when an upstream SDK58 release
+contains the same behavior.
+
+Expo SDK 59 package-only updates stay deferred until Expo publishes SDK 59 as
+a stable SDK and the app can follow the coordinated SDK upgrade steps,
+including dependency alignment and native-project validation. Expo's release
+overview and upgrade guide document the current release and the incremental
+upgrade process. The Playwright 1.66.0 update is also deferred: its grouped PR
+failed ten visual baseline checks, so retain the current lockfile version until
+the screenshot differences receive a visual review.
+
+Sources: [Expo SDK releases](https://expo.dev/sdk) and
+[Expo SDK upgrade guide](https://docs.expo.dev/workflow/upgrading-expo-sdk-walkthrough/).
+
 The root lockfile resolves `glob@14.0.8`, `minimatch@11.0.10`,
 `tar@8.1.3`, and `terser@5.51.4`. Older glob 7/8 and Minimatch 3/5 copies
 remain scoped to consumers that require those APIs. The Node 26 toolchain
 satisfies tar 8's Node 22 minimum.
 
-`app-builder-lib` already uses tar's promise-based file extraction. The pinned
-`cmake-js@8.0.0` and `node-gyp@12.4.0` releases still use tar 7's stream
-extractor, so local patches adapt them to tar 8: cmake-js stages the compressed
-archive in a mode-0600 temporary directory, verifies its checksum before
-extracting, and removes the directory on success or failure; node-gyp passes
-its checksum transform through tar 8's `input` stream option and awaits the
-extractor. The compatibility tests exercise both consumers with a local
-archive, verify checksum failures do not install extracted files, simulate
-interrupted download streams, and assert staging directories are cleaned up.
-The cmake-js path temporarily uses disk space equal to the compressed archive.
+`app-builder-lib` already uses tar's promise-based file extraction.
+`cmake-js@9.0.0` now uses tar 8's promise-based extractor and verifies the
+archive checksum before extraction. It writes through an exclusive temporary
+file and removes that file after success, checksum failure, or interrupted
+downloads, so the local cmake-js patch is no longer needed. `node-gyp@12.4.0`
+still needs its local patch to pass checksum validation through tar 8's `input`
+stream option and await extraction. The compatibility tests exercise both
+consumers with local archives, verify checksum failures do not install
+extracted files, simulate interrupted downloads, and assert temporary files
+are cleaned up.
 
-Sources: [tar 8 migration notes](https://github.com/isaacs/node-tar/blob/main/README.md)
+Sources: [cmake-js 9.0.0 changelog](https://github.com/cmake-js/cmake-js/blob/v9.0.0/changelog.md),
+[tar 8 migration notes](https://github.com/isaacs/node-tar/blob/main/README.md),
 and [tar changelog](https://github.com/isaacs/node-tar/blob/main/CHANGELOG.md).
 
-Owner: repository dependency maintainers. Remove the tar override and the two
-consumer patches when their upstream releases declare and support tar 8's
-promise/input APIs. Recheck every consumer through `dependency:compatibility:test`
-and rerun the install-script policy and audit before removing the local paths.
+Owner: repository dependency maintainers. Remove the tar override and the
+remaining node-gyp patch when every consumer uses tar 8's promise/input APIs
+without local adapters. Recheck every consumer through
+`dependency:compatibility:test` and rerun the install-script policy and audit
+before removing the local paths.
 
 ## Upgrade Routine
 
