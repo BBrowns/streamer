@@ -50,9 +50,9 @@ test("installs with scripts disabled and rebuilds only the approved native addon
 });
 
 test("locks cmake-js for node-datachannel's no-prebuilt rebuild fallback", () => {
-  assert.equal(rootPackage.devDependencies["cmake-js"], "8.0.0");
-  assert.equal(lockfile.packages[""].devDependencies["cmake-js"], "8.0.0");
-  assert.equal(lockfile.packages["node_modules/cmake-js"].version, "8.0.0");
+  assert.equal(rootPackage.devDependencies["cmake-js"], "9.0.0");
+  assert.equal(lockfile.packages[""].devDependencies["cmake-js"], "9.0.0");
+  assert.equal(lockfile.packages["node_modules/cmake-js"].version, "9.0.0");
   assert.equal(lockfile.packages["node_modules/cmake-js"].dev, true);
 });
 
