@@ -325,9 +325,10 @@ export function PlayerSettingsModal({
 
       {showDiagnostics ? (
         <ScrollView
+          testID="player-settings-diagnostics-scroll"
           style={styles.scroll}
           contentContainerStyle={styles.scrollContent}
-          showsVerticalScrollIndicator={false}
+          showsVerticalScrollIndicator
         >
           <Text style={styles.utilityDescription}>
             {t("player.settings.diagnosticsDescription", {
@@ -909,7 +910,7 @@ const styles = StyleSheet.create({
     color: playerChrome.textMuted,
   },
   activeText: { color: playerChrome.text },
-  scroll: { maxHeight: 580 },
+  scroll: { maxHeight: 580, minHeight: 0, flexShrink: 1 },
   scrollContent: {
     padding: uiSpacing.lg,
     paddingBottom: uiSpacing.xxl,

@@ -84,6 +84,10 @@ describe("PlayerSettingsModal", () => {
 
   it("uses the cinema-dark sheet regardless of the surrounding application theme", async () => {
     mockBottomInset = 34;
+    const diagnostics = Array.from({ length: 14 }, (_, index) => ({
+      label: `Diagnostic ${index + 1}`,
+      value: `Diagnostic ${index + 1} value`,
+    }));
     const onSelectPlaybackRate = jest.fn();
     const onSelectSubtitleMode = jest.fn();
     const onSelectSubtitleTextSize = jest.fn();
@@ -121,7 +125,7 @@ describe("PlayerSettingsModal", () => {
         subtitleSyncOffsetSeconds={0}
         onSelectSubtitleSyncOffset={onSelectSubtitleSyncOffset}
         onResetSubtitleStyle={onResetSubtitleStyle}
-        diagnostics={[]}
+        diagnostics={diagnostics}
       />,
     );
 
@@ -151,6 +155,18 @@ describe("PlayerSettingsModal", () => {
     expect(onSelectSubtitleFontFamily).toHaveBeenCalledWith("serif");
     expect(onSelectSubtitleSyncOffset).toHaveBeenCalledWith(0.5);
     expect(onResetSubtitleStyle).toHaveBeenCalledTimes(1);
+
+    await fireEvent.press(screen.getByLabelText("Playback diagnostics"));
+    const diagnosticsScroll = screen.getByTestId(
+      "player-settings-diagnostics-scroll",
+    );
+    expect(StyleSheet.flatten(diagnosticsScroll.props.style)).toMatchObject({
+      maxHeight: 580,
+      minHeight: 0,
+      flexShrink: 1,
+    });
+    expect(diagnosticsScroll.props.showsVerticalScrollIndicator).toBe(true);
+    expect(screen.getByText("Diagnostic 14 value")).toBeTruthy();
   });
 
   it("presents the quality allowlist as Auto and exact quality tiles", async () => {
