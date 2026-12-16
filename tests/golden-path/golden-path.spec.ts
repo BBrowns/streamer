@@ -679,16 +679,28 @@ test("player timeline preview and adaptive settings remain usable", async ({
 
   await page.getByRole("button", { name: "Playback settings" }).click();
   await expect(page.getByTestId("player-settings-sheet")).toBeVisible();
+  await page.getByRole("button", { name: "Playback diagnostics" }).click();
+  const diagnosticsScroll = page.getByTestId(
+    "player-settings-diagnostics-scroll",
+  );
+  await expect(diagnosticsScroll).toBeVisible();
+  const lastDiagnostic = diagnosticsScroll.getByText("Subtitle providers", {
+    exact: true,
+  });
+  await lastDiagnostic.scrollIntoViewIfNeeded();
+  await expect(lastDiagnostic).toBeInViewport();
+  expect(
+    await diagnosticsScroll.evaluate((element) => element.scrollTop),
+  ).toBeGreaterThan(0);
+  const diagnosticsBack = page.getByRole("button", {
+    name: "Back to playback settings",
+  });
   if (testInfo.project.name === "desktop-renderer") {
-    await page.getByRole("button", { name: "Playback diagnostics" }).click();
-    const diagnosticsBack = page.getByRole("button", {
-      name: "Back to playback settings",
-    });
     await expect(diagnosticsBack).toBeVisible();
     await page.keyboard.press("Tab");
     await expect(diagnosticsBack).toBeFocused();
-    await diagnosticsBack.click();
   }
+  await diagnosticsBack.click();
   await page.getByRole("tab", { name: "Subtitles" }).click();
   await expect(
     page.getByRole("button", { name: "Reset subtitle style" }),
@@ -697,6 +709,51 @@ test("player timeline preview and adaptive settings remain usable", async ({
     path: testInfo.outputPath(`player-settings-${testInfo.project.name}.png`),
     animations: "disabled",
   });
+});
+
+test("playback diagnostics reaches the last row in a short sheet", async ({
+  page,
+}, testInfo) => {
+  test.skip(
+    !["phone-web", "desktop-renderer"].includes(testInfo.project.name),
+    "Check compact and desktop overlay layouts.",
+  );
+  test.setTimeout(60_000);
+  await page.setViewportSize(
+    testInfo.project.name === "phone-web"
+      ? { width: 380, height: 497 }
+      : { width: 1280, height: 636 },
+  );
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await keepBrowserFixtureMediaAlive(page);
+  await loginAndOpenFixture(page, "direct");
+  await page.getByRole("button", { name: "Play" }).click();
+  await expect(page.getByTestId("player-screen")).toBeVisible();
+  await page.getByTestId("player-screen").hover({ position: { x: 8, y: 8 } });
+  await page.getByRole("button", { name: "Playback settings" }).click();
+  await page.getByRole("button", { name: "Playback diagnostics" }).click();
+
+  const sheet = page.getByTestId("player-settings-sheet");
+  const scroll = page.getByTestId("player-settings-diagnostics-scroll");
+  const last = scroll.getByText("Subtitle providers", { exact: true });
+  await scroll.evaluate((element) => {
+    element.scrollTop = element.scrollHeight;
+  });
+  await expect(last).toBeInViewport({ ratio: 1 });
+  const [sheetBox, scrollBox, lastBox] = await Promise.all([
+    sheet.boundingBox(),
+    scroll.boundingBox(),
+    last.boundingBox(),
+  ]);
+  expect(sheetBox).not.toBeNull();
+  expect(scrollBox).not.toBeNull();
+  expect(lastBox).not.toBeNull();
+  expect(scrollBox!.y + scrollBox!.height).toBeLessThanOrEqual(
+    sheetBox!.y + sheetBox!.height + 1,
+  );
+  expect(lastBox!.y + lastBox!.height).toBeLessThanOrEqual(
+    sheetBox!.y + sheetBox!.height + 1,
+  );
 });
 
 test("player volume owns its browser keyboard controls", async ({
