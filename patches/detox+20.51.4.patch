@@ -7,3 +7,24 @@ diff --git a/node_modules/detox/src/logger/utils/streams/DetoxJSONLParser.js b/n
 @@ -13 +13 @@
 -    const writable = JsonlParser.make({ checkErrors: true })
 +    const writable = JsonlParser.asStream({ checkErrors: true })
+diff --git a/node_modules/detox/src/artifacts/utils/temporaryPath.js b/node_modules/detox/src/artifacts/utils/temporaryPath.js
+--- a/node_modules/detox/src/artifacts/utils/temporaryPath.js
++++ b/node_modules/detox/src/artifacts/utils/temporaryPath.js
+@@ -1,15 +1,12 @@
+ const path = require('path');
+-const { promisify } = require('util');
+-
+-const glob = require('glob');
++const { glob, sync: globSync } = require('glob');
+ const _ = require('lodash');
+ 
+ const { useForwardSlashes } = require('../../utils/shellUtils');
+ const tempfile = require('../../utils/tempfile');
+ 
+ 
+-const globSync = glob.sync;
+-const globAsync = promisify(glob);
++const globAsync = glob;
+ const getRoot = _.once(() => path.dirname(tempfile()));
+ 
+ function createGlobber(ext) {

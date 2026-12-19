@@ -229,21 +229,29 @@ Sources: [Vitest 5 migration](https://vitest.dev/guide/migration),
 
 ## Compatibility Overrides
 
-The vulnerable glob 9.x through 14.0.1 ranges are upgraded at the affected
-consumer edges. `@electron/asar` and `test-exclude@6` keep glob 7, and Detox
-keeps glob 8 because its artifact globber uses the callback API. The Detox patch
-therefore only adapts its JSONL parser for the maintained `stream-json` API. The
-dependency compatibility test exercises Detox artifact lookup and archive
-creation through `@electron/asar`.
+All consumers resolve the maintained `glob@14.0.8` release. `@electron/asar`,
+`test-exclude@6`, and Detox previously used callback-era glob 7/8 APIs, so
+version-pinned patches adapt those call sites to glob 14's promise and sync
+exports. The Detox patch also adapts its JSONL parser for the maintained
+`stream-json` API. Compatibility coverage exercises Detox artifact lookup,
+`test-exclude` sync/async matching, and archive creation through
+`@electron/asar`; a regression test checks absolute ignore patterns with a
+brace-containing root.
 
 `castv2-client@1.2.0` is the current published release but depends on the old
 `castv2` package, which declares `protobufjs@^6.8.8`. The repository forces
-`protobufjs@7.6.5` to remove known parser vulnerabilities. A stream-server smoke
-test verifies that the cast client still imports and constructs under this
-override, and `patch-package` records the tested Protobuf 7 compatibility range
-so the installed dependency tree remains valid. Replace the legacy cast
+`protobufjs@7.6.6` to address the current parser advisories. A stream-server
+smoke test verifies that the cast client still imports and constructs under
+this override, and `patch-package` records the tested Protobuf 7 compatibility
+range so the installed dependency tree remains valid. Replace the legacy cast
 dependency when a maintained compatible client is selected; do not downgrade
 `protobufjs` to satisfy the stale range.
+
+Owner: repository dependency maintainers. Remove each glob adapter and scoped
+override when its consumer declares compatible glob 14 promise/sync APIs and
+the compatibility tests pass without the patch. Remove the `castv2`
+Protobuf-range patch when the legacy cast dependency is replaced or declares
+Protobuf 7 compatibility upstream.
 
 The scoped `ws` overrides preserve the major line expected by each consumer
 while raising the 7.x consumers to patched `7.5.14` and the Expo/React Native
@@ -493,9 +501,8 @@ and [react-i18next@17.1.13 package metadata](https://registry.npmjs.org/react-i1
 
 ## November 2026 Dependabot Remediation
 
-The lockfile now resolves vulnerable glob consumers to `glob@14.0.6` while
-keeping `glob@7.2.3` for `@electron/asar` and `test-exclude@6`, and `glob@8.1.0`
-for Detox. It also resolves `minimatch@11.0.9`, `fast-uri@3.1.9` and
+The lockfile resolved vulnerable glob consumers to `glob@14.0.6` and also
+resolved `minimatch@11.0.9`, `fast-uri@3.1.9` and
 `stream-json@3.7.0`. The scoped Minimatch overrides move
 consumers that still request 9.x or 10.x onto 11.0.9; the older 3.x and 5.x
 copies remain on their compatible release lines. Compatibility coverage checks
@@ -541,8 +548,9 @@ Sources: [Expo SDK releases](https://expo.dev/sdk) and
 [Expo SDK upgrade guide](https://docs.expo.dev/workflow/upgrading-expo-sdk-walkthrough/).
 
 The root lockfile resolves `glob@14.0.8`, `minimatch@11.0.10`,
-`tar@8.1.3`, and `terser@5.51.4`. Older glob 7/8 and Minimatch 3/5 copies
-remain scoped to consumers that require those APIs. The Node 26 toolchain
+`tar@8.1.3`, and `terser@5.51.4`. The former glob 7/8 consumers now use
+version-pinned API adapters. Older Minimatch 3/5 copies remain scoped to
+consumers that require those APIs. The Node 26 toolchain
 satisfies tar 8's Node 22 minimum.
 
 `app-builder-lib` already uses tar's promise-based file extraction.
@@ -565,6 +573,33 @@ remaining node-gyp patch when every consumer uses tar 8's promise/input APIs
 without local adapters. Recheck every consumer through
 `dependency:compatibility:test` and rerun the install-script policy and audit
 before removing the local paths.
+
+## December 2026 Dependabot Security Remediation
+
+The December 14 review found three open Dependabot alerts. The lockfile now
+resolves every `glob` copy to `14.0.8`, which fixes
+[GHSA-c6wh-w8c3-cv3g](https://github.com/advisories/GHSA-c6wh-w8c3-cv3g),
+including the brace-containing root/cwd absolute-ignore case. It also includes
+the follow-up fix for
+[GHSA-hp5p-9wvv-f553](https://github.com/isaacs/node-glob/security/advisories/GHSA-hp5p-9wvv-f553),
+which affects 14.0.6 and 14.0.7 when `windowsPathsNoEscape` is enabled. The
+affected `@electron/asar`, `test-exclude@6`, and Detox consumers use scoped
+overrides and version-pinned API adapters; their filesystem, sync, and async behavior is
+covered by `dependency:compatibility:test`.
+
+The lockfile also resolves `protobufjs@7.6.6`, fixing
+[GHSA-85hq-9rm8-3w8q](https://github.com/advisories/GHSA-85hq-9rm8-3w8q) and
+[GHSA-vr58-973w-rrxh](https://github.com/advisories/GHSA-vr58-973w-rrxh). The
+scoped Protobuf overrides remain limited to `castv2`, `@grpc/proto-loader`, and
+`dockerode`; the cast compatibility patch and stream-server smoke test check
+the legacy `castv2-client` consumer.
+The exact `allowScripts` approval advances to 7.6.6 after confirming the
+version-checking postinstall script is unchanged from 7.6.5.
+
+Owner: repository dependency maintainers. Remove the glob adapters and scoped
+overrides when each consumer supports the patched API upstream. Remove the
+Protobuf range patch when the legacy cast dependency is replaced or declares
+Protobuf 7 support. Keep the compatibility test and production audit as gates.
 
 ## Upgrade Routine
 
