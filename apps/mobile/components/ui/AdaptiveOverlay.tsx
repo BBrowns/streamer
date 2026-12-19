@@ -256,7 +256,7 @@ const styles = StyleSheet.create({
   },
   floatingSheet: { width: "100%" },
   popover: { width: "100%", maxHeight: "78%", borderRadius: uiRadii.lg },
-  content: { minWidth: 0 },
+  content: { minWidth: 0, minHeight: 0, flexShrink: 1 },
   grabber: {
     width: 40,
     height: 4,
