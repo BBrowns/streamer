@@ -108,6 +108,15 @@
     "@opentelemetry/core": "^2.8.0",
     "@opentelemetry/resources": "^2.8.0",
     "@opentelemetry/sdk-trace-base": "^2.8.0",
+    "app-builder-lib": {
+      "semver": "7.8.6",
+      "@electron/get": {
+        "semver": "6.3.2"
+      }
+    },
+    "electron-updater": {
+      "semver": "7.8.6"
+    },
     "deepmerge-ts": "^8.0.2",
     "effect": "3.22.1",
     "form-data": "^4.0.6",
@@ -154,10 +163,13 @@
     "react-native-safe-area-context": "5.11.1",
     "react-native-screens": "4.31.0",
     "react-native-worklets": "0.13.0",
+    "tiny-async-pool": {
+      "semver": "5.7.3"
+    },
     "node-vibrant": {
       "@vibrant/image-node": "npm:@vibrant/image-browser@4.0.4"
     },
-    "vite": "^7.3.4",
+    "vite": "^7.3.8",
     "webtorrent": "^3.0.21",
     "castv2-client": "^1.2.0",
     "shell-quote": "^1.10.0",
