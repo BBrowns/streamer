@@ -1,8 +1,8 @@
 # Streamer Agent Handoff
 
-> Last updated: 2026-11-02.
+> Last updated: 2026-12-19.
 > Handoff branch: master.
-> Handoff revision: 300ab952ab412831871bf2ae64c0387a9ef2be6d
+> Handoff revision: 72b2e671c819597f1ce9998ae6e57d0e59dd7874
 > Audience: humans and agents continuing Streamer product, playback, release,
 > or process work.
 
@@ -34,6 +34,9 @@ the Living Cinema presentation and existing ownership, routing, playback,
 provider, download, cast, source-safety, and offline contracts. Independent
 feature branches and worktrees may contain unrelated changes; inspect their
 state before acting and do not clean, reset, or stage them indiscriminately.
+
+The latest baseline change fixes scrolling in playback diagnostics sheets and
+extends the corresponding interaction coverage.
 
 The current UI direction includes adaptive cinema surfaces, a horizontal
 desktop top bar, full-bleed Home and Detail layouts, responsive Search, Player,

@@ -139,13 +139,13 @@
       "glob": "14.0.8"
     },
     "@electron/asar": {
-      "glob": "^7.2.3"
+      "glob": "14.0.8"
     },
     "test-exclude@7": {
       "glob": "14.0.8"
     },
     "test-exclude@6": {
-      "glob": "^7.2.3"
+      "glob": "14.0.8"
     },
     "react": "19.3.0",
     "react-dom": "19.3.0",
@@ -175,13 +175,13 @@
       "minimatch@^9.0.0": "11.0.10"
     },
     "castv2": {
-      "protobufjs": "^7.6.5"
+      "protobufjs": "^7.6.6"
     },
     "@grpc/proto-loader": {
-      "protobufjs": "^7.6.5"
+      "protobufjs": "^7.6.6"
     },
     "dockerode": {
-      "protobufjs": "^7.6.5"
+      "protobufjs": "^7.6.6"
     },
     "@hono/node-ws": {
       "ws": "^8.21.0"
@@ -200,7 +200,7 @@
       "ws": "^8.21.0"
     },
     "detox": {
-      "glob": "^8.0.3",
+      "glob": "14.0.8",
       "ws": "7.5.14"
     },
     "jsdom": {
@@ -234,7 +234,7 @@
     "fsevents@2.3.3": true,
     "ip-set@3.0.0": true,
     "prisma@7.10.1": true,
-    "protobufjs@7.6.5": true,
+    "protobufjs@7.6.6": true,
     "utp-native@2.5.3": true,
     "bufferutil": false,
     "cpu-features": false,

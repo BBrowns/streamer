@@ -107,13 +107,13 @@ test("Expo config tooling generates valid Xcode project UUIDs", () => {
   assert.match(project.generateUuid(), /^[0-9A-F]{24}$/);
 });
 
-test("Detox remains loadable with its supported glob 8 dependency", () => {
+test("Detox remains loadable with its patched glob 14 dependency", () => {
   const detox = require("detox");
 
   assert.ok(detox);
 });
 
-test("Detox artifact globbing keeps its glob 8 callback API", async () => {
+test("Detox artifact globbing adapts its async and sync APIs to glob 14", async () => {
   const temporaryPath = require("detox/src/artifacts/utils/temporaryPath");
   const basename = `streamer-glob-${process.pid}`;
   const artifactPath = temporaryPath.for.jsonl(basename);
@@ -139,7 +139,40 @@ test("glob 14 keeps its promise matching API available to patched consumers", as
   ]);
 });
 
-test("glob remediation preserves legacy callback-era glob consumers", async () => {
+test("glob 14 honors absolute ignores for brace roots, including Windows path mode", async () => {
+  const glob = require("glob");
+  const parent = mkdtempSync(join(tmpdir(), "streamer-glob-brace-parent-"));
+
+  try {
+    for (const rootName of ["plain-root", "cwd-{brace}", "a{7,8}"]) {
+      const root = join(parent, rootName);
+      mkdirSync(root);
+      writeFileSync(join(root, "skip.log"), "excluded\n");
+      writeFileSync(join(root, "keep.log"), "included\n");
+
+      for (const windowsPathsNoEscape of [false, true]) {
+        const options = {
+          cwd: root,
+          root,
+          ignore: ["/skip.log"],
+          windowsPathsNoEscape,
+        };
+        assert.deepEqual(
+          (await glob.glob("/*.log", options)).map((file) => basename(file)),
+          ["keep.log"],
+        );
+        assert.deepEqual(
+          glob.sync("/*.log", options).map((file) => basename(file)),
+          ["keep.log"],
+        );
+      }
+    }
+  } finally {
+    rmSync(parent, { recursive: true, force: true });
+  }
+});
+
+test("glob remediation adapts legacy consumers to patched glob 14", async () => {
   const { packages } = readLockfile();
   const testExcludeEntry = require.resolve("test-exclude");
   const testExcludeRequire = createRequire(testExcludeEntry);
@@ -149,34 +182,23 @@ test("glob remediation preserves legacy callback-era glob consumers", async () =
   const asarRequire = createRequire(asarEntry);
   const asar = asarRequire("@electron/asar");
   const asarGlob = asarRequire("glob");
+  const detoxRequire = createRequire(
+    require.resolve("detox/src/artifacts/utils/temporaryPath"),
+  );
   const archiverUtilsEntry = require.resolve("archiver-utils");
   const archiverUtilsRequire = createRequire(archiverUtilsEntry);
   const archiverGlob = archiverUtilsRequire("glob");
 
   assert.equal(typeof testExclude, "function");
-  assert.equal(typeof legacyGlob, "function");
+  assert.equal(typeof legacyGlob.glob, "function");
   assert.equal(typeof legacyGlob.sync, "function");
-  assert.equal(typeof asarGlob, "function");
   assert.equal(typeof asarGlob.glob, "function");
   assert.equal(typeof archiverGlob.sync, "function");
-  assert.ok(
-    semver.satisfies(
-      packages["node_modules/@electron/asar/node_modules/glob"].version,
-      "^7.1.6",
-    ),
-  );
-  assert.ok(
-    semver.satisfies(
-      packages["node_modules/test-exclude/node_modules/glob"].version,
-      "^7.1.4",
-    ),
-  );
-  assert.ok(
-    semver.satisfies(
-      packages["node_modules/detox/node_modules/glob"].version,
-      "^8.0.3",
-    ),
-  );
+  const rootGlob = require.resolve("glob");
+  assert.equal(testExcludeRequire.resolve("glob"), rootGlob);
+  assert.equal(asarRequire.resolve("glob"), rootGlob);
+  assert.equal(detoxRequire.resolve("glob"), rootGlob);
+  assert.equal(packages["node_modules/glob"].version, "14.0.8");
 
   const directory = mkdtempSync(resolve(tmpdir(), "streamer-legacy-glob-"));
   const archivePath = `${directory}.asar`;
@@ -184,6 +206,7 @@ test("glob remediation preserves legacy callback-era glob consumers", async () =
   try {
     const exclude = new testExclude({ cwd: directory, extension: [".js"] });
     assert.deepEqual(await exclude.glob(), ["sample.js"]);
+    assert.deepEqual(exclude.globSync(), ["sample.js"]);
     await asar.createPackage(directory, archivePath);
     assert.ok(asar.listPackage(archivePath).includes("/sample.js"));
   } finally {
@@ -228,6 +251,7 @@ test("Dependabot-targeted lockfile entries stay on patched compatible versions",
   const expected = {
     glob: "14.0.8",
     minimatch: "11.0.10",
+    protobufjs: "7.6.6",
     tar: "8.1.3",
     terser: "5.51.4",
   };
@@ -253,8 +277,9 @@ test("Dependabot-targeted lockfile entries stay on patched compatible versions",
   };
 
   for (const name of Object.keys(expected)) assertExactTopLevelVersion(name);
-  assertNoAffected("glob", ">=9.0.0 <14.0.6");
+  assertNoAffected("glob", "<=14.0.7");
   assertNoAffected("minimatch", ">=7.0.0 <11.0.10");
+  assertNoAffected("protobufjs", "<=7.6.5");
   assertNoAffected("fast-uri", ">=3.0.0 <3.1.9");
   assertNoAffected("stream-json", ">=2.0.0 <=3.6.0");
 });
