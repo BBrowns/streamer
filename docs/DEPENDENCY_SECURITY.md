@@ -96,6 +96,18 @@ upgrade can be more dangerous than the finding it attempts to remove. Do not
 describe the full dependency tree as vulnerability-free while reviewed
 exceptions remain.
 
+## Vite and semver security updates
+
+The Vite override requires 7.3.8 or newer in the 7.x line to address
+GHSA-p4f5-76q4-ffq7. GHSA-rfgr-cjwv-66j6 is addressed with semver
+5.7.3, 6.3.2, and 7.8.6 in the existing major lines. The Electron
+build tools declare a narrower 7.7.x range, so their overrides select
+7.8.6 explicitly. The nested Electron downloader retains semver 6.
+
+The dependency compatibility tests check resolved versions and the range APIs
+used by these consumers. Remove the scoped overrides when the upstream
+consumers declare patched compatible ranges and the tests pass without them.
+
 ## Install Scripts
 
 Dependency lifecycle scripts are an explicit trust boundary. The root

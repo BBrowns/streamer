@@ -282,6 +282,33 @@ test("Dependabot-targeted lockfile entries stay on patched compatible versions",
   assertNoAffected("protobufjs", "<=7.6.5");
   assertNoAffected("fast-uri", ">=3.0.0 <3.1.9");
   assertNoAffected("stream-json", ">=2.0.0 <=3.6.0");
+  assertNoAffected("vite", ">=7.0.0 <7.3.8");
+  assertNoAffected("semver", "<5.7.3");
+  assertNoAffected("semver", ">=6.0.0 <6.3.2");
+  assertNoAffected("semver", ">=7.0.0 <7.8.6");
+});
+
+test("security-patched semver preserves range APIs for build consumers", () => {
+  const builderRequire = createRequire(require.resolve("app-builder-lib"));
+  const electronGetRequire = createRequire(
+    builderRequire.resolve("@electron/get"),
+  );
+  const consumers = [
+    [createRequire(require.resolve("tiny-async-pool")), "5.7.3"],
+    [createRequire(require.resolve("@babel/core")), "6.3.2"],
+    [electronGetRequire, "6.3.2"],
+    [builderRequire, "7.8.6"],
+    [createRequire(require.resolve("electron-updater")), "7.8.6"],
+  ];
+  for (const [consumer, version] of consumers) {
+    const dependency = consumer("semver");
+    assert.equal(consumer("semver/package.json").version, version);
+    const range = dependency.validRange("^1.2.3");
+    assert.ok(range);
+    assert.equal(dependency.satisfies("2.0.0", range), false);
+    assert.equal(dependency.satisfies("1.4.0", "^1.2.3"), true);
+    assert.equal(dependency.validRange("not a range"), null);
+  }
 });
 
 test("tar 8 keeps the archive consumers on one supported extraction API", () => {
