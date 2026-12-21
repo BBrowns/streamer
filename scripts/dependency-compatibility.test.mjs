@@ -880,7 +880,7 @@ test("Expo Updates preserves Dev Client package loading in Android tests", () =>
   const lockfile = readLockfile();
   const expoUpdates = lockfile.packages["node_modules/expo-updates"];
   assert.ok(expoUpdates);
-  assert.equal(expoUpdates.version, "58.0.23");
+  assert.equal(expoUpdates.version, "58.0.24");
 
   const source = readFileSync(
     resolve(
