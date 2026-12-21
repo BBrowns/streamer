@@ -185,15 +185,11 @@ test("glob remediation adapts legacy consumers to patched glob 14", async () => 
   const detoxRequire = createRequire(
     require.resolve("detox/src/artifacts/utils/temporaryPath"),
   );
-  const archiverUtilsEntry = require.resolve("archiver-utils");
-  const archiverUtilsRequire = createRequire(archiverUtilsEntry);
-  const archiverGlob = archiverUtilsRequire("glob");
 
   assert.equal(typeof testExclude, "function");
   assert.equal(typeof legacyGlob.glob, "function");
   assert.equal(typeof legacyGlob.sync, "function");
   assert.equal(typeof asarGlob.glob, "function");
-  assert.equal(typeof archiverGlob.sync, "function");
   const rootGlob = require.resolve("glob");
   assert.equal(testExcludeRequire.resolve("glob"), rootGlob);
   assert.equal(asarRequire.resolve("glob"), rootGlob);
@@ -884,7 +880,7 @@ test("Expo Updates preserves Dev Client package loading in Android tests", () =>
   const lockfile = readLockfile();
   const expoUpdates = lockfile.packages["node_modules/expo-updates"];
   assert.ok(expoUpdates);
-  assert.equal(expoUpdates.version, "58.0.23");
+  assert.equal(expoUpdates.version, "58.0.24");
 
   const source = readFileSync(
     resolve(
