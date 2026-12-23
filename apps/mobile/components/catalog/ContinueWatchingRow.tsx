@@ -18,6 +18,7 @@ import { useWindowClass } from "../../hooks/useWindowClass";
 import { MediaRail } from "../ui/MediaRail";
 import { ContinueWatchingCard as ContinueWatchingMediaCard } from "../ui/ContinueWatchingCard";
 import { playBest } from "../../services/playback/PlaybackOrchestrator";
+import { getSeriesEpisodeCoordinates } from "../../services/playback/detailPlaybackPrefetch";
 import { usePlayerStore } from "../../stores/playerStore";
 import { extractErrorMessage } from "../../utils/error";
 
@@ -34,14 +35,8 @@ function hasTrustedDuration(item: WatchProgress) {
 }
 
 function episodeLabel(item: WatchProgress) {
-  if (!item.season || !item.episode) return null;
-  return `S${item.season} E${item.episode}`;
-}
-
-function playbackCoordinate(value: number | null | undefined) {
-  return typeof value === "number" && Number.isInteger(value) && value > 0
-    ? value
-    : undefined;
+  const coordinates = getSeriesEpisodeCoordinates(item.type, item);
+  return coordinates ? `S${coordinates.season} E${coordinates.episode}` : null;
 }
 
 export function getContinueWatchingCardWidth(
@@ -66,6 +61,7 @@ function ContinueWatchingCard({
   const { t } = useTranslation();
   const setSessionStream = usePlayerStore((state) => state.setSessionStream);
   const [isResuming, setIsResuming] = useState(false);
+  const coordinates = getSeriesEpisodeCoordinates(item.type, item);
   const durationIsTrusted = hasTrustedDuration(item);
   const remainingMinutes = durationIsTrusted
     ? Math.max(1, Math.ceil(Math.max(0, item.duration - item.currentTime) / 60))
@@ -85,8 +81,8 @@ function ContinueWatchingCard({
         title: item.title,
         poster: item.poster ?? undefined,
         ...(item.background ? { background: item.background } : {}),
-        season: playbackCoordinate(item.season),
-        episode: playbackCoordinate(item.episode),
+        season: coordinates?.season,
+        episode: coordinates?.episode,
       });
       if (!result.ok) {
         useToastStore.getState().show(result.error.message, "error");
@@ -113,7 +109,15 @@ function ContinueWatchingCard({
     } finally {
       setIsResuming(false);
     }
-  }, [isResuming, item, router, setSessionStream, t]);
+  }, [
+    coordinates?.season,
+    coordinates?.episode,
+    isResuming,
+    item,
+    router,
+    setSessionStream,
+    t,
+  ]);
 
   return (
     <ContinueWatchingMediaCard
@@ -161,7 +165,21 @@ function ContinueWatchingCard({
       })}
       resuming={isResuming}
       removing={isRemoving}
-      onOpen={() => router.push(`/detail/${item.type}/${item.itemId}`)}
+      onOpen={() => {
+        if (coordinates) {
+          router.push({
+            pathname: "/detail/[type]/[id]",
+            params: {
+              type: item.type,
+              id: item.itemId,
+              season: String(coordinates.season),
+              episode: String(coordinates.episode),
+            },
+          });
+        } else {
+          router.push(`/detail/${item.type}/${item.itemId}`);
+        }
+      }}
       onResume={() => void handleResume()}
       onRemove={() => onRemove(item.itemId)}
     />

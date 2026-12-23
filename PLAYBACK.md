@@ -548,12 +548,27 @@ readiness UI.
 
 After video has genuinely started, the player also guards against a silent
 post-start stall. If neither the playhead nor the buffered edge advances for 15
-seconds, it may use the normal serial candidate fallback once. That watchdog is
+seconds, it reports the stall to the session. The session verifies that the
+current prepared lease actually played and owns the next serial candidate.
+Recovery has one monotonic 120-second deadline from the first accepted signal,
+including preparation, first frame and any partial-discovery replan. Each
+first-frame wait is capped at 60 seconds within the shared deadline. The initial
+startup also has a 120-second budget including preparation. At most five unique
+automatic candidates are attempted, with one advance in flight. A recovery
+round ends only on confirmed forward playback or a terminal outcome. Stale
+leases and late preparation results cannot replace the current source. That watchdog is
 disabled while playback is paused, hidden, intentionally seeking, previewing
 controls, casting, or already changing source, so it does not convert an
 intentional user action into a source failure. It is not a replacement for the
 gateway's peer/metadata limits: it protects the separate case where a source
 started but then stops advancing.
+
+Web HLS uses the same lease-bound stall and recovery timers as Expo playback.
+The HLS adapter reports the first playing frame, title-relative position and
+buffered edge from the video element, including live playlists with unknown
+duration. Browser buffering can pause the element while play intent remains
+active. An explicit pause clears that intent. Source changes, cancellation and
+unmount remove the player subscriptions and timers.
 
 Current terminal playback errors include specific source causes such as
 `NO_PEERS`, `BRIDGE_UNAVAILABLE`, `BRIDGE_UNSUPPORTED`, `UNSUPPORTED_CODEC`,

@@ -16,6 +16,7 @@ import type {
   SubtitleTrack,
 } from "../../services/streamEngine/IStreamEngine";
 import type { PlaybackDiagnosticRow } from "../../services/playback/PlaybackDiagnostics";
+import { relativeContrast } from "../../services/cinematicTheme";
 import { useWindowClass, type WindowClass } from "../../hooks/useWindowClass";
 import {
   PLAYBACK_QUALITY_OPTIONS,
@@ -36,6 +37,30 @@ import {
   uiTypography,
 } from "../ui/designSystem";
 import { playerChrome } from "./playerChrome";
+
+function playerSelectionAccent(accent: string) {
+  return relativeContrast(accent, playerChrome.surfaceRaised) >= 3
+    ? accent
+    : playerChrome.focus;
+}
+
+function SelectionMark({ accent }: { accent: string }) {
+  return (
+    <View
+      testID="player-setting-selection-mark"
+      accessible={false}
+      importantForAccessibility="no-hide-descendants"
+      pointerEvents="none"
+      style={styles.selectionMark}
+    >
+      <Ionicons
+        name="checkmark"
+        size={12}
+        color={playerSelectionAccent(accent)}
+      />
+    </View>
+  );
+}
 
 type SettingsTab = "playback" | "audio" | "subtitles";
 
@@ -145,6 +170,7 @@ function ChoiceGrid({
               <Text style={[styles.choiceText, active && styles.activeText]}>
                 {choice.label}
               </Text>
+              {active && <SelectionMark accent={accent} />}
             </Pressable>
           );
         })}
@@ -202,7 +228,13 @@ function TrackRow({
         <Text style={styles.trackLabel}>{label}</Text>
         {metadata ? <Text style={styles.trackMetadata}>{metadata}</Text> : null}
       </View>
-      {active ? <Ionicons name="checkmark" size={18} color={accent} /> : null}
+      {active ? (
+        <Ionicons
+          name="checkmark"
+          size={18}
+          color={playerSelectionAccent(accent)}
+        />
+      ) : null}
     </Pressable>
   );
 }
@@ -379,7 +411,9 @@ export function PlayerSettingsModal({
                   onPress={() => setActiveTab(tab)}
                   style={({ pressed, focused }: any) => [
                     styles.tab,
-                    selected && { borderBottomColor: accent },
+                    selected && {
+                      borderBottomColor: playerSelectionAccent(accent),
+                    },
                     pressed && styles.pressed,
                     Platform.OS === "web" &&
                       focused &&
@@ -453,6 +487,9 @@ export function PlayerSettingsModal({
                       >
                         {t("player.settings.auto")}
                       </Text>
+                      {allQualitiesSelected && (
+                        <SelectionMark accent={accent} />
+                      )}
                     </Pressable>
                     {PLAYBACK_QUALITY_OPTIONS.map((quality) => {
                       const selected = preferredQualities.includes(quality);
@@ -493,6 +530,7 @@ export function PlayerSettingsModal({
                           >
                             {label}
                           </Text>
+                          {selected && <SelectionMark accent={accent} />}
                         </Pressable>
                       );
                     })}
@@ -937,6 +975,7 @@ const styles = StyleSheet.create({
     gap: uiSpacing.sm,
   },
   choice: {
+    position: "relative",
     minWidth: 58,
     minHeight: uiTouchTarget,
     paddingHorizontal: uiSpacing.md,
@@ -946,6 +985,11 @@ const styles = StyleSheet.create({
     backgroundColor: playerChrome.surfaceRaised,
     alignItems: "center",
     justifyContent: "center",
+  },
+  selectionMark: {
+    position: "absolute",
+    top: 3,
+    right: 3,
   },
   choiceText: {
     ...uiTypography.caption,

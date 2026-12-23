@@ -1,3 +1,4 @@
+import type { z } from "zod";
 import { redis } from "../../services/redis.js";
 import { syncService } from "../sync/sync.service.js";
 import { logger } from "../../config/logger.js";
@@ -31,7 +32,7 @@ class SessionService {
   async updateSession(
     userId: string,
     deviceId: string,
-    data: Partial<PlaybackSession>,
+    data: z.infer<typeof playbackSessionUpdateSchema>,
   ) {
     if (!redis) return;
 

@@ -74,29 +74,262 @@ const resolutionBySession = new Map<
 // still unwinding, so late continuations need a cheap generation check before
 // touching the store.
 const resolutionGenerationBySession = new Map<string, number>();
+const resolutionAbortBySession = new Map<string, AbortController>();
 const lastGatewayBreadcrumbPhaseBySession = new Map<string, string>();
 const MAX_AUTOMATIC_CANDIDATES = 5;
-// A post-ready failure can re-enter the resolver after the first attempt has
-// already succeeded. Keep the Play budget session-wide so that recovery does
-// not silently turn five allowed candidates into an unbounded chain.
+// Count attempts in the current recovery round, including its playing source.
+// Confirmed forward progress starts a new round; failed sources remain excluded.
 const automaticPlayAttemptCountBySession = new Map<string, number>();
 const audioPreferenceBySession = new Map<string, string | null>();
 const excludedRecoverySources = new Map<string, Set<string>>();
+const PLAYBACK_RECOVERY_BUDGET_MS = 120_000;
+const PLAYBACK_FIRST_FRAME_MS = 60_000;
+// Runtime-only deadlines and lease confirmations never enter the persisted session.
+const playbackRecoveryBySession = new Map<
+  string,
+  {
+    deadline: number;
+    recovery: boolean;
+    playedAttemptId: string | null;
+    firstFrameDeadline: number | null;
+    confirmedPosition: number | null;
+    confirmedAttemptId: string | null;
+  }
+>();
+
+function playbackNow() {
+  return performance.now();
+}
+
+function playbackBudget(session: PlaybackSession) {
+  let budget = playbackRecoveryBySession.get(session.id);
+  if (!budget) {
+    // Convert the creation timestamp once, then use elapsed time throughout.
+    const elapsed = Math.max(0, Date.now() - Date.parse(session.createdAt));
+    budget = {
+      deadline:
+        playbackNow() +
+        Math.max(
+          0,
+          Math.min(PLAYBACK_RECOVERY_BUDGET_MS, session.timeoutBudgetMs) -
+            elapsed,
+        ),
+      recovery: false,
+      playedAttemptId: null,
+      firstFrameDeadline: null,
+      confirmedPosition: null,
+      confirmedAttemptId: null,
+    };
+    playbackRecoveryBySession.set(session.id, budget);
+  }
+  return budget;
+}
+
+/** Confirm the current lease has rendered media without ending recovery. */
+export function markPlaybackLeaseStarted(
+  sessionId: string,
+  candidateId: string,
+  attemptId: string,
+) {
+  const session = getSession(sessionId);
+  const source = activeSourceBySession.get(sessionId);
+  if (
+    !session ||
+    isTerminal(session) ||
+    session.action !== "play" ||
+    !source ||
+    source.released ||
+    source.attemptId !== attemptId ||
+    session.selectedCandidateId !== candidateId ||
+    !session.attempts.some(
+      (attempt) =>
+        attempt.id === attemptId &&
+        attempt.candidateId === candidateId &&
+        attempt.status === "ready",
+    )
+  )
+    return false;
+  playbackBudget(session).playedAttemptId = attemptId;
+  return true;
+}
+
+/** Only observed forward playhead movement ends the recovery window. */
+export function confirmPlaybackProgress(
+  sessionId: string,
+  candidateId: string,
+  attemptId: string,
+  position?: number,
+) {
+  const existingBudget = playbackRecoveryBySession.get(sessionId);
+  if (existingBudget?.recovery && playbackNow() >= existingBudget.deadline)
+    return false;
+  if (!markPlaybackLeaseStarted(sessionId, candidateId, attemptId))
+    return false;
+  const budget = playbackBudget(getSession(sessionId)!);
+  if (
+    typeof position === "number" &&
+    Number.isFinite(position) &&
+    position >= 0
+  ) {
+    // A replacement may emit time updates before its resume seek completes.
+    // Keep the previous position and deadline until continuity is restored.
+    if (
+      budget.confirmedAttemptId !== attemptId &&
+      budget.confirmedPosition !== null &&
+      position < budget.confirmedPosition - 0.5
+    )
+      return false;
+    budget.confirmedPosition = position;
+  }
+  if (budget.confirmedAttemptId !== attemptId) {
+    // A confirmed source closes the previous round. It counts as the first
+    // candidate if a later failure starts another round.
+    automaticPlayAttemptCountBySession.set(sessionId, 1);
+    budget.confirmedAttemptId = attemptId;
+  }
+  budget.recovery = false;
+  return true;
+}
+
+export function getAutomaticPlaybackAttemptCount(sessionId: string) {
+  return (
+    automaticPlayAttemptCountBySession.get(sessionId) ??
+    getSession(sessionId)?.attempts.filter(
+      (attempt) => attempt.status !== "pending",
+    ).length ??
+    0
+  );
+}
+
+export function getConfirmedPlaybackPosition(sessionId: string) {
+  return playbackRecoveryBySession.get(sessionId)?.confirmedPosition ?? null;
+}
+
+/** Null means no recovery round is currently open. */
+export function getPlaybackRecoveryRemainingMs(sessionId: string) {
+  const budget = playbackRecoveryBySession.get(sessionId);
+  return budget?.recovery ? Math.max(0, budget.deadline - playbackNow()) : null;
+}
+
+export function expirePlaybackRecovery(
+  sessionId: string,
+  candidateId: string,
+  attemptId: string,
+) {
+  const session = getSession(sessionId);
+  if (
+    !session ||
+    isTerminal(session) ||
+    session.action !== "play" ||
+    session.selectedCandidateId !== candidateId ||
+    activeSourceBySession.get(sessionId)?.attemptId !== attemptId ||
+    getPlaybackRecoveryRemainingMs(sessionId) !== 0
+  )
+    return false;
+  failPlaybackSession(
+    sessionId,
+    createPlaybackRuntimeError("PLAYBACK_TIMEOUT", undefined, {
+      retryable: true,
+      shouldFallback: false,
+    }),
+  );
+  return true;
+}
+
+export function getPlaybackRemainingBudgetMs(sessionId: string) {
+  const session = getSession(sessionId);
+  return session ? getRemainingBudgetMs(session) : 0;
+}
+
+/** The first-frame wait shares the preparation or recovery deadline. */
+export function getPlaybackFirstFrameTimeoutMs(sessionId: string) {
+  const session = getSession(sessionId);
+  if (!session) return 0;
+  const budget = playbackBudget(session);
+  if (budget.firstFrameDeadline === null) {
+    budget.firstFrameDeadline = Math.min(
+      budget.deadline,
+      playbackNow() + PLAYBACK_FIRST_FRAME_MS,
+    );
+  }
+  return Math.max(0, budget.firstFrameDeadline - playbackNow());
+}
+
+/** A stall may advance only the lease that actually played. */
+export function canRecoverPlaybackStall(
+  sessionId: string,
+  candidateId: string,
+  attemptId: string,
+) {
+  const session = getSession(sessionId);
+  const source = activeSourceBySession.get(sessionId);
+  const budget = playbackRecoveryBySession.get(sessionId);
+  return Boolean(
+    session &&
+    session.action === "play" &&
+    !isTerminal(session) &&
+    source &&
+    !source.released &&
+    source.attemptId === attemptId &&
+    session.selectedCandidateId === candidateId &&
+    budget?.playedAttemptId === attemptId &&
+    session.attempts.some(
+      (attempt) =>
+        attempt.id === attemptId &&
+        attempt.candidateId === candidateId &&
+        attempt.status === "ready",
+    ),
+  );
+}
+
+export function reportPlaybackStall(
+  sessionId: string,
+  candidateId: string,
+  attemptId: string,
+) {
+  if (!canRecoverPlaybackStall(sessionId, candidateId, attemptId)) {
+    return Promise.resolve({
+      ok: false as const,
+      sessionId,
+      error: createPlaybackRuntimeError("SOURCE_UNAVAILABLE", undefined, {
+        retryable: true,
+        shouldFallback: false,
+      }),
+    });
+  }
+  return advancePlaybackSessionAfterFailure(
+    sessionId,
+    candidateId,
+    attemptId,
+    createPlaybackRuntimeError("PLAYBACK_TIMEOUT", undefined, {
+      retryable: true,
+      shouldFallback: true,
+    }),
+  );
+}
 
 /** Runtime-only continuity across a partial-discovery replacement, never persisted. */
 export function inheritAutomaticPlayAttempts(
   sessionId: string,
   usedAttempts: number,
   previous: readonly PlaybackPlanCandidate[],
+  previousSessionId?: string,
 ) {
+  const previousBudget =
+    previousSessionId && playbackRecoveryBySession.get(previousSessionId);
+  if (previousBudget)
+    playbackRecoveryBySession.set(sessionId, { ...previousBudget });
   automaticPlayAttemptCountBySession.set(sessionId, usedAttempts);
   excludedRecoverySources.set(
     sessionId,
-    new Set(
-      previous
+    new Set([
+      ...(previousSessionId
+        ? (excludedRecoverySources.get(previousSessionId) ?? [])
+        : []),
+      ...previous
         .map(getStableCandidateSourceIdentity)
         .filter((id): id is string => id !== null),
-    ),
+    ]),
   );
 }
 
@@ -282,12 +515,15 @@ function isTerminal(session: PlaybackSession | null) {
 }
 
 function beginSessionResolution(sessionId: string) {
+  resolutionAbortBySession.set(sessionId, new AbortController());
   const generation = (resolutionGenerationBySession.get(sessionId) ?? 0) + 1;
   resolutionGenerationBySession.set(sessionId, generation);
   return generation;
 }
 
 function invalidateSessionResolution(sessionId: string) {
+  resolutionAbortBySession.get(sessionId)?.abort();
+  resolutionAbortBySession.delete(sessionId);
   resolutionGenerationBySession.set(
     sessionId,
     (resolutionGenerationBySession.get(sessionId) ?? 0) + 1,
@@ -626,6 +862,8 @@ function requireOfflineDownloadEligibility(stream: Stream) {
 }
 
 function getRemainingBudgetMs(session: PlaybackSession) {
+  if (session.action === "play")
+    return Math.max(0, playbackBudget(session).deadline - playbackNow());
   const deadline = Date.parse(session.createdAt) + session.timeoutBudgetMs;
   return Math.max(0, deadline - Date.now());
 }
@@ -793,15 +1031,20 @@ function withTimeout<T>(
   timeoutMs: number,
   message: string,
   onTimeout?: () => void,
+  signal?: AbortSignal,
+  onLateValue?: (value: T) => void,
 ): Promise<T> {
   return new Promise<T>((resolve, reject) => {
+    const deadline = playbackNow() + Math.max(0, timeoutMs);
     let settled = false;
+    let timedOut = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
 
     const finish = (callback: () => void) => {
       if (settled) return;
 
       settled = true;
+      signal?.removeEventListener("abort", handleAbort);
 
       if (timer) {
         clearTimeout(timer);
@@ -811,8 +1054,14 @@ function withTimeout<T>(
       callback();
     };
 
+    const handleAbort = () =>
+      finish(() => {
+        timedOut = true;
+        reject(new Error("Playback operation cancelled."));
+      });
     const handleTimeout = () => {
       finish(() => {
+        timedOut = true;
         // Mark the wrapper as settled before aborting the engine.
         // The cancellation rejection from the engine is therefore consumed
         // as a late result instead of replacing the timeout.
@@ -830,10 +1079,19 @@ function withTimeout<T>(
     };
 
     promise.then(
-      (value) => finish(() => resolve(value)),
+      (value) => {
+        if (!settled && playbackNow() >= deadline) handleTimeout();
+        if (timedOut) onLateValue?.(value);
+        else finish(() => resolve(value));
+      },
       (error) => finish(() => reject(error)),
     );
 
+    if (signal?.aborted) {
+      handleAbort();
+      return;
+    }
+    signal?.addEventListener("abort", handleAbort, { once: true });
     if (timeoutMs <= 0) {
       handleTimeout();
       return;
@@ -1290,6 +1548,10 @@ async function attemptCandidate(
           preparationController.abort("Source preparation timed out.");
         }
       },
+      resolutionAbortBySession.get(sessionId)?.signal,
+      (lateSource) => {
+        void releasePreparedSource(lateSource);
+      },
     );
 
     if (
@@ -1363,6 +1625,13 @@ async function attemptCandidate(
     }
 
     activeSourceBySession.set(sessionId, preparedSource);
+    if (action === "play") {
+      const budget = playbackBudget(currentSession);
+      budget.firstFrameDeadline = Math.min(
+        budget.deadline,
+        playbackNow() + PLAYBACK_FIRST_FRAME_MS,
+      );
+    }
     const resolvedStream = preparedSource.stream;
     const eligibility =
       action === "download"
@@ -1676,6 +1945,7 @@ function runSessionResolutionSingleFlight(
         resolutionGenerationBySession.get(sessionId) === resolutionGeneration
       ) {
         resolutionGenerationBySession.delete(sessionId);
+        resolutionAbortBySession.delete(sessionId);
       }
     }
   });
@@ -1786,7 +2056,53 @@ async function advanceSessionAfterFailure(
     return { ok: false, sessionId, error: runtimeErrorFromSession(session) };
   }
 
-  await stopActiveSource(sessionId, "Switching to a fallback source.");
+  if (
+    action === "play" &&
+    (session.selectedCandidateId !== candidateId ||
+      (attemptId !== null &&
+        activeSourceBySession.get(sessionId)?.attemptId !== attemptId))
+  ) {
+    return cancelledResolution(sessionId, action);
+  }
+
+  // A post-play failure starts one recovery window. Further failures and
+  // partial discovery inherit it until real progress confirms the replacement.
+  if (action === "play") {
+    const budget = playbackBudget(session);
+    if (
+      !budget.recovery &&
+      budget.playedAttemptId === attemptId &&
+      error.shouldFallback
+    ) {
+      budget.deadline = playbackNow() + PLAYBACK_RECOVERY_BUDGET_MS;
+      budget.recovery = true;
+    }
+  }
+
+  const release = stopActiveSource(
+    sessionId,
+    "Switching to a fallback source.",
+  );
+  if (action === "play") {
+    try {
+      await withTimeout(
+        release,
+        getRemainingBudgetMs(session),
+        "Playback recovery timed out.",
+        undefined,
+        resolutionAbortBySession.get(sessionId)?.signal,
+      );
+    } catch {
+      if (!isSessionResolutionCurrent(sessionId, resolutionGeneration))
+        return cancelledResolution(sessionId, action);
+      const timeout = createSessionBudgetExhaustedError(session, action);
+      if (isSessionResolutionCurrent(sessionId, resolutionGeneration))
+        failActiveSession(sessionId, timeout);
+      return { ok: false, sessionId, error: timeout };
+    }
+  } else {
+    await release;
+  }
   if (!isSessionResolutionCurrent(sessionId, resolutionGeneration)) {
     return cancelledResolution(sessionId, action);
   }
@@ -1891,6 +2207,7 @@ export function failPlaybackSession(
   sessionId: string,
   error: PlaybackRuntimeError,
 ) {
+  playbackRecoveryBySession.delete(sessionId);
   invalidateSessionResolution(sessionId);
   void stopActiveSource(sessionId, "Playback session failed.");
   clearSessionBreadcrumbState(sessionId);
@@ -1899,6 +2216,7 @@ export function failPlaybackSession(
 }
 
 export function completePlaybackSession(sessionId: string) {
+  playbackRecoveryBySession.delete(sessionId);
   invalidateSessionResolution(sessionId);
   void stopActiveSource(sessionId, "Playback session completed.");
   clearSessionBreadcrumbState(sessionId);
@@ -1910,6 +2228,7 @@ export function completePlaybackSession(sessionId: string) {
 }
 
 export function cancelPlaybackSession(sessionId: string, reason?: string) {
+  playbackRecoveryBySession.delete(sessionId);
   invalidateSessionResolution(sessionId);
   const session = getSession(sessionId);
 

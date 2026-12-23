@@ -1,7 +1,9 @@
+name: streamer-postgres19
+
 services:
-  db:
+  db19:
     image: postgres:19-alpine@sha256:5ff02674c0b20dbb699e58729e56619dec69c9f3f691f303b629c0326f552c89
-    container_name: streamer-db
+    container_name: streamer-db-19
     restart: unless-stopped
     environment:
       POSTGRES_USER: streamer
@@ -10,24 +12,24 @@ services:
     ports:
       - "5432:5432"
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      - pgdata19:/var/lib/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U streamer -d streamer_db"]
       interval: 5s
       timeout: 5s
       retries: 5
 
-  server:
+  server19:
     build:
       context: .
       dockerfile: server/Dockerfile
       target: dev
-    container_name: streamer-server
+    container_name: streamer-server-19
     restart: unless-stopped
     ports:
       - "3001:3001"
     environment:
-      DATABASE_URL: postgresql://streamer:streamer_dev@db:5432/streamer_db?schema=public
+      DATABASE_URL: postgresql://streamer:streamer_dev@db19:5432/streamer_db?schema=public
       JWT_SECRET: dev-only-secret-change-in-production
       JWT_ACCESS_EXPIRY: 15m
       JWT_REFRESH_EXPIRY: 7d
@@ -39,11 +41,12 @@ services:
       EMAIL_DELIVERY_MODE: log
       CORS_ORIGINS: http://localhost:8081,http://localhost:19006
     depends_on:
-      db:
+      db19:
         condition: service_healthy
     volumes:
       - ./server/src:/app/server/src
       - ./packages/shared/src:/app/packages/shared/src
 
 volumes:
-  pgdata:
+  pgdata19:
+    name: ${STREAMER_POSTGRES19_PREFIX:?Explicitly select the PostgreSQL 19 project prefix after inventory}_pgdata19

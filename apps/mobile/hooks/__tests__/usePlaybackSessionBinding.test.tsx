@@ -5,6 +5,7 @@ import { getPlaybackLaunch } from "../../services/playback/PlaybackLaunchService
 import {
   advancePlaybackSessionAfterFailure,
   cancelPlaybackSession,
+  getPlaybackRemainingBudgetMs,
   resolvePlaybackSession,
 } from "../../services/playback/PlaybackSessionPlaybackService";
 import { playBest } from "../../services/playback/PlaybackOrchestrator";
@@ -31,6 +32,11 @@ jest.mock("../../services/playback/PlaybackLaunchService", () => ({
 
 jest.mock("../../services/playback/PlaybackSessionPlaybackService", () => ({
   inheritAutomaticPlayAttempts: jest.fn(),
+  getPlaybackRemainingBudgetMs: jest.fn(() => 120_000),
+  getConfirmedPlaybackPosition: jest.fn(() => null),
+  getAutomaticPlaybackAttemptCount: jest.fn(() => 1),
+  canRecoverPlaybackStall: jest.fn(),
+  reportPlaybackStall: jest.fn(),
   advancePlaybackSessionAfterFailure: jest.fn(),
   cancelPlaybackSession: jest.fn(),
   resolvePlaybackSession: jest.fn(),
@@ -236,5 +242,45 @@ describe("usePlaybackSessionBinding", () => {
     );
     expect(mockedPlayBest).not.toHaveBeenCalled();
     await unmount();
+  });
+  it("aborts partial discovery at the inherited deadline and discards a late session", async () => {
+    jest.useFakeTimers();
+    try {
+      jest.mocked(getPlaybackRemainingBudgetMs).mockReturnValueOnce(25);
+      let finishPlanning!: (value: any) => void;
+      mockedPlayBest.mockReturnValueOnce(
+        new Promise((resolve) => {
+          finishPlanning = resolve;
+        }),
+      );
+      const { result } = await renderHook(() =>
+        usePlaybackSessionBinding(createOptions()),
+      );
+      let recovery!: Promise<boolean>;
+      await act(async () => {
+        recovery = result.current.tryReplanPartialPlayback("session-1");
+      });
+      const signal = mockedPlayBest.mock.calls.at(-1)?.[1]?.signal;
+      expect(signal?.aborted).toBe(false);
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(25);
+      });
+      await expect(recovery).resolves.toBe(false);
+      expect(signal?.aborted).toBe(true);
+      await act(async () => {
+        finishPlanning({
+          ok: true,
+          sessionId: "late-session",
+          plan: { orderedCandidates: [] },
+        });
+        await Promise.resolve();
+      });
+      expect(mockedCancelPlaybackSession).toHaveBeenCalledWith(
+        "late-session",
+        "Partial discovery recovery was cancelled.",
+      );
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });

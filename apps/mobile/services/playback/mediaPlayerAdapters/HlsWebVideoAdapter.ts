@@ -215,6 +215,9 @@ export function createHlsPlayerFacade(
             mediaEvent.type === "playing_changed") ||
           (event === "timeUpdate" && mediaEvent.type === "time_updated") ||
           (event === "sourceLoad" && mediaEvent.type === "source_loaded") ||
+          (event === "firstFrameRendered" &&
+            mediaEvent.type === "first_frame_rendered") ||
+          (event === "seekRejected" && mediaEvent.type === "seek_rejected") ||
           (event === "volumeChange" && mediaEvent.type === "volume_changed") ||
           (event === "mutedChange" && mediaEvent.type === "volume_changed") ||
           (event === "playToEnd" && mediaEvent.type === "completed") ||
@@ -288,6 +291,7 @@ export class HlsWebVideoAdapter implements MediaPlayerAdapter {
   }
 
   mount(video: HlsVideoElement) {
+    if (this.video) this.unmount();
     this.video = video;
     video.playsInline = true;
     video.controls = false;
@@ -311,6 +315,8 @@ export class HlsWebVideoAdapter implements MediaPlayerAdapter {
     this.loadGeneration += 1;
     this.seekRevision += 1;
     this.source = null;
+    this.playbackIntent = false;
+    this.clearResumeTimer();
     video.removeEventListener("loadedmetadata", this.onLoadedMetadata);
     video.removeEventListener("canplay", this.onCanPlay);
     video.removeEventListener("playing", this.onPlaying);
@@ -406,6 +412,7 @@ export class HlsWebVideoAdapter implements MediaPlayerAdapter {
       seekableRanges: visibleSeekableRanges,
       seekableOnRequest: this.isVodPlaylist,
       playing: Boolean(video && !video.paused && !video.ended),
+      playbackIntended: this.playbackIntent,
       muted: Boolean(video?.muted),
       volume: video ? Math.min(1, Math.max(0, video.volume)) : 1,
       playbackRate: video?.playbackRate || 1,
@@ -897,8 +904,11 @@ export class HlsWebVideoAdapter implements MediaPlayerAdapter {
       return;
     }
 
+    const generation = this.loadGeneration;
     void Promise.resolve(video.play()).catch(() => {
-      this.scheduleResumePlayback();
+      if (this.video === video && this.loadGeneration === generation) {
+        this.scheduleResumePlayback();
+      }
     });
   }
 

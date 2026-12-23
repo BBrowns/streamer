@@ -237,8 +237,12 @@ async function startComposeDatabase(options = {}) {
   const timeoutMs = options.timeoutMs || DEFAULT_COMPOSE_READY_TIMEOUT_MS;
   const retryMs = options.retryMs || COMPOSE_READY_RETRY_MS;
 
-  log("[dev-db] Starting the local PostgreSQL Compose service (db only).");
-  await runCompose(["up", "-d", "db"], options);
+  const checkLayout =
+    options.checkLayout ||
+    (await import("./check-postgres-layout.mjs")).checkPostgresLayout;
+  const environment = await checkLayout(options.environment || process.env);
+  log("[dev-db] Starting the local PostgreSQL Compose service (db19 only).");
+  await runCompose(["up", "-d", "db19"], { ...options, environment });
 
   const deadline = now() + timeoutMs;
   while (now() <= deadline) {
@@ -247,14 +251,14 @@ async function startComposeDatabase(options = {}) {
         [
           "exec",
           "-T",
-          "db",
+          "db19",
           "pg_isready",
           "-U",
           "streamer",
           "-d",
           "streamer_db",
         ],
-        { ...options, stdio: "ignore" },
+        { ...options, environment, stdio: "ignore" },
       );
       log("[dev-db] Local PostgreSQL is ready.");
       return;
@@ -265,7 +269,7 @@ async function startComposeDatabase(options = {}) {
   }
 
   throw new Error(
-    "The local PostgreSQL Compose service did not become ready within 30 seconds. Inspect it with `docker compose logs db --tail=100`.",
+    "The local PostgreSQL Compose service did not become ready within 30 seconds. Inspect it with `docker compose logs db19 --tail=100`.",
   );
 }
 
@@ -326,7 +330,7 @@ async function preflightDatabase(options = {}) {
   const waitForConnection = options.waitForConnection || waitForTcpConnection;
   if (!(await waitForConnection(target, options))) {
     throw new Error(
-      `Docker Compose reported a ready database, but PostgreSQL is still not reachable at ${endpoint}. Run \`docker compose logs db --tail=100\`.`,
+      `Docker Compose reported a ready database, but PostgreSQL is still not reachable at ${endpoint}. Run \`docker compose logs db19 --tail=100\`.`,
     );
   }
 
@@ -335,9 +339,7 @@ async function preflightDatabase(options = {}) {
 }
 
 function shouldSynchronizeDevelopmentSchema(configuration) {
-  return (
-    configuration.target.isLoopback && configuration.mode !== "external"
-  );
+  return configuration.target.isLoopback && configuration.mode !== "external";
 }
 
 async function synchronizeDevelopmentSchema(configuration, options = {}) {
@@ -378,7 +380,13 @@ async function prepareDevelopmentDatabase(options = {}) {
 }
 
 async function showComposeStatus(options = {}) {
-  await runCompose(["ps", "db"], options);
+  const environment = {
+    ...(options.environment || process.env),
+    STREAMER_POSTGRES19_PREFIX:
+      (options.environment || process.env).STREAMER_POSTGRES19_PREFIX ||
+      "streamer",
+  };
+  await runCompose(["ps", "db19"], { ...options, environment });
 }
 
 async function main(argv = process.argv, options = {}) {

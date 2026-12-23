@@ -65,6 +65,8 @@ export interface MediaPlayerSnapshot {
   /** The HLS VOD manifest can generate a requested range on demand. */
   seekableOnRequest?: boolean;
   playing: boolean;
+  /** User play intent can remain active while a browser pauses for buffering. */
+  playbackIntended?: boolean;
   muted: boolean;
   volume: number;
   playbackRate: number;

@@ -11,6 +11,7 @@ import {
   PLAYBACK_PLANNER_COMPATIBILITY_HEADER,
   playbackPlanResponseSchema,
 } from "@streamer/shared";
+import { getSeriesEpisodeCoordinates } from "./detailPlaybackPrefetch";
 import { api } from "../api";
 import { streamEngineManager } from "../streamEngine/StreamEngineManager";
 import { ensureBridgeReadiness } from "../streamEngine/bridgeReadinessRuntime";
@@ -136,14 +137,10 @@ function preparePlaybackPlanRequest(
     episode: requestedEpisode,
     ...request
   } = input;
-  const season =
-    Number.isInteger(requestedSeason) && (requestedSeason ?? 0) > 0
-      ? requestedSeason
-      : undefined;
-  const episode =
-    Number.isInteger(requestedEpisode) && (requestedEpisode ?? 0) > 0
-      ? requestedEpisode
-      : undefined;
+  const coordinates = getSeriesEpisodeCoordinates(input.type, {
+    season: requestedSeason,
+    episode: requestedEpisode,
+  });
   const baseDeviceProfile =
     requestedDeviceProfile ??
     (input.action === "cast"
@@ -169,8 +166,7 @@ function preparePlaybackPlanRequest(
 
   const payload: PlaybackPlanRequest = {
     ...request,
-    ...(season ? { season } : {}),
-    ...(episode ? { episode } : {}),
+    ...coordinates,
     deviceProfile,
     ...(preferences ? { preferences } : {}),
     bridge,

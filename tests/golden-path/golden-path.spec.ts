@@ -2031,3 +2031,100 @@ test("Downloads presents active, attention, and offline-ready states", async ({
     page.getByText("Fixture ready offline", { exact: true }),
   ).toBeVisible();
 });
+
+test("Continue Watching opens and prefetches the selected special", async ({
+  page,
+}, testInfo) => {
+  await loginToFixtureShell(page);
+  await page.route("**/api/library/progress", async (route) => {
+    await route.fulfill({
+      json: {
+        items: [
+          {
+            id: "00000000-0000-4000-8000-000000000209",
+            userId: FIXTURE_USER_ID,
+            type: "series",
+            itemId: "continue-special",
+            title: "Special Fixture",
+            season: 0,
+            episode: 2,
+            currentTime: 60,
+            duration: 120,
+            durationSource: "media",
+            lastWatched: "2026-07-18T14:45:00.000Z",
+          },
+        ],
+      },
+    });
+  });
+  await page.route("**/api/meta/series/continue-special", async (route) => {
+    await route.fulfill({
+      json: {
+        meta: {
+          id: "continue-special",
+          type: "series",
+          name: "Special Fixture",
+          videos: [
+            { id: "special-2", title: "Second special", season: 0, episode: 2 },
+            {
+              id: "regular-2",
+              title: "Regular episode",
+              season: 1,
+              episode: 2,
+            },
+          ],
+        },
+      },
+    });
+  });
+  const plans: unknown[] = [];
+  await page.route("**/api/playback/plan**", async (route) => {
+    plans.push(route.request().postDataJSON());
+    await route.fulfill({
+      status: 503,
+      json: { error: "Fixture transport unavailable" },
+    });
+  });
+  await page.reload();
+  const card = page
+    .getByTestId("continue-watching-card")
+    .filter({ hasText: "Special Fixture" });
+  await expect(card).toBeVisible();
+  await expect(card).toContainText("S0 E2");
+  if (process.env.STREAMER_A05_EVIDENCE_DIR) {
+    await page.screenshot({
+      path:
+        process.env.STREAMER_A05_EVIDENCE_DIR +
+        "/row-" +
+        testInfo.project.name +
+        ".png",
+    });
+  }
+  await card
+    .getByRole("button", { name: /view details: special fixture/i })
+    .click();
+  await expect(page).toHaveURL(
+    /\/detail\/series\/continue-special\?.*season=0.*episode=2/,
+  );
+  await expect
+    .poll(() => plans)
+    .toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          type: "series",
+          id: "continue-special",
+          season: 0,
+          episode: 2,
+        }),
+      ]),
+    );
+  if (process.env.STREAMER_A05_EVIDENCE_DIR) {
+    await page.screenshot({
+      path:
+        process.env.STREAMER_A05_EVIDENCE_DIR +
+        "/detail-" +
+        testInfo.project.name +
+        ".png",
+    });
+  }
+});
