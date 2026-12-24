@@ -152,6 +152,8 @@ jobs:
         run: npm run process:check
       - name: Test process assets and receipts
         run: npm run process:check:test
+      - name: Test PostgreSQL layout and restore safeguards
+        run: npm run dev:db:test
       - name: Generate process verification receipt
         run: npm run verify:change -- --focused --files scripts/validate-process-assets.mjs,scripts/verify-change.mjs,scripts/runtime-preflight.mjs,scripts/qa-run.mjs --output artifacts/verification/process-evidence.json
       - name: Upload process evidence
@@ -410,6 +412,8 @@ jobs:
         run: npm run test --workspace=server -- --coverage
         env:
           LOG_LEVEL: silent
+      - name: Verify retained PostgreSQL 19 volume safely
+        run: node scripts/check-postgres-layout.docker.mjs
       - name: Run PostgreSQL 19 integration tests
         run: npm run test:server:integration
         env:

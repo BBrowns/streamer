@@ -1,6 +1,11 @@
+import { cleanupOwnedVolume } from "./check-postgres-layout.docker.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { assertLayout, assertSelection } from "./check-postgres-layout.mjs";
+import {
+  assertLayout,
+  assertSelection,
+  verifyRetainedVolume,
+} from "./check-postgres-layout.mjs";
 
 const project = "streamer";
 const volume = "streamer_pgdata19";
@@ -48,7 +53,6 @@ test("blocks old, ambiguous, foreign and unknown layouts", () => {
       [owned],
     ],
     [[{ ...current, project: "other" }], [owned]],
-    [[], [owned]],
     [[{ ...current, name: "streamer-db", service: "db" }], [owned]],
     [[{ ...current, name: "streamer-db", service: "db" }], []],
     [[current], [{ ...owned, project: "other" }]],
@@ -94,7 +98,6 @@ test("legacy server or volume blocks a new project", () => {
 
 test("orphaned volumes from a previous Streamer project block fresh startup", () => {
   for (const volume of [
-    { name: "streamer_pgdata19", project: "streamer", key: "pgdata19" },
     {
       name: "streamer-luna-old_pgdata19",
       project: "streamer-luna-old",
@@ -103,4 +106,111 @@ test("orphaned volumes from a previous Streamer project block fresh startup", ()
     { name: "custom-prefix_pgdata19", project: null, key: null },
   ])
     assert.throws(() => check([], [volume]), /PostgreSQL layout/);
+});
+
+test("retained owned volume after compose down requires explicit selection", () => {
+  assert.equal(check([], [owned]), "retained");
+  assert.throws(
+    () => assertSelection("retained", project, undefined),
+    /Explicitly select/,
+  );
+  assert.throws(
+    () => assertSelection("retained", project, "other"),
+    /Explicitly select/,
+  );
+  assert.doesNotThrow(() => assertSelection("retained", project, project));
+  assert.throws(
+    () =>
+      check(
+        [
+          {
+            name: "streamer-server-19",
+            project,
+            service: "server19",
+            mounts: [],
+          },
+        ],
+        [owned],
+      ),
+    /PostgreSQL layout/,
+  );
+});
+
+test("retained volume is probed read-only with the pinned image and fails closed", () => {
+  let args;
+  verifyRetainedVolume(volume, {}, (command) => {
+    if (command[0] === "context") return "unix:///var/run/docker.sock";
+    args = command;
+  });
+  assert.equal(args[0], "run");
+  for (const flag of [
+    "--rm",
+    "--pull=never",
+    "--network=none",
+    "--read-only",
+    "--cap-drop=ALL",
+    "--security-opt=no-new-privileges",
+    "--user=postgres",
+  ])
+    assert.ok(args.includes(flag));
+  assert.ok(
+    args.includes(
+      `type=volume,source=${volume},target=/var/lib/postgresql,readonly,volume-nocopy`,
+    ),
+  );
+  assert.ok(args.includes(image));
+  assert.match(args.at(-1), /19\/docker\/PG_VERSION/);
+  assert.throws(
+    () =>
+      verifyRetainedVolume(volume, {}, () => {
+        throw new Error("failed");
+      }),
+    /could not be verified read-only/,
+  );
+  assert.throws(
+    () => verifyRetainedVolume("invalid,volume", {}, () => {}),
+    /Invalid/,
+  );
+});
+
+test("retained probe refuses remote Docker endpoints before creating a container", () => {
+  let called = false;
+  assert.throws(
+    () =>
+      verifyRetainedVolume(
+        volume,
+        { DOCKER_HOST: "tcp://example.test:2375" },
+        () => {
+          called = true;
+        },
+      ),
+    /could not be verified read-only/,
+  );
+  assert.equal(called, false);
+});
+
+test("cleanup recovers an interrupted create only for the owned volume", () => {
+  const record = { name: volume, owner: "run-owner", created: null };
+  const removed = [];
+  const currentVolume = { ...record, created: "created-at" };
+  const ops = {
+    list: () => [volume],
+    inspect: () => currentVolume,
+    remove: (name) => removed.push(name),
+  };
+  cleanupOwnedVolume(record, ops);
+  assert.deepEqual(removed, [volume]);
+  assert.throws(
+    () =>
+      cleanupOwnedVolume(record, {
+        ...ops,
+        inspect: () => ({ ...currentVolume, owner: "other" }),
+      }),
+    /ownership changed/,
+  );
+  assert.throws(
+    () => cleanupOwnedVolume({ ...record, created: "older" }, ops),
+    /ownership changed/,
+  );
+  assert.deepEqual(removed, [volume]);
 });

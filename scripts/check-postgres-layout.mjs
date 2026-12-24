@@ -33,13 +33,24 @@ export function assertLayout({ project, volume, image, containers, volumes }) {
       c.mounts.some((m) => relatedVolumes.some((v) => v.name === m.name)),
   );
   if (!relatedVolumes.length && !relatedContainers.length) return "fresh";
-  if (relatedVolumes.length !== 1 || relatedContainers.length !== 1) fail();
-  const [v] = relatedVolumes,
-    [c] = relatedContainers;
+  if (relatedVolumes.length !== 1) fail();
+  const [v] = relatedVolumes;
+  if (v.name !== volume || v.project !== project || v.key !== "pgdata19")
+    fail();
+  if (!relatedContainers.length) {
+    if (
+      containers.some(
+        (c) =>
+          c.name === "streamer-server-19" ||
+          (c.project === project && c.service === "server19"),
+      )
+    )
+      fail();
+    return "retained";
+  }
+  if (relatedContainers.length !== 1) fail();
+  const [c] = relatedContainers;
   if (
-    v.name !== volume ||
-    v.project !== project ||
-    v.key !== "pgdata19" ||
     c.name !== "streamer-db-19" ||
     c.project !== project ||
     c.service !== "db19" ||
@@ -54,9 +65,9 @@ export function assertLayout({ project, volume, image, containers, volumes }) {
 }
 
 export function assertSelection(layout, project, prefix) {
-  if ((layout === "fresh" || prefix) && prefix !== project) {
+  if ((layout !== "existing" || prefix) && prefix !== project) {
     throw new Error(
-      "Explicitly select the new volume with STREAMER_POSTGRES19_PREFIX=" +
+      "Explicitly select the PostgreSQL 19 volume with STREAMER_POSTGRES19_PREFIX=" +
         project +
         " after inventory.",
     );
@@ -74,6 +85,52 @@ function docker(args, env) {
   } catch {
     throw new Error(
       "Cannot verify PostgreSQL layout with Docker; startup blocked.",
+    );
+  }
+}
+
+// A removed Compose container leaves its volume behind. Check the data
+// read-only before allowing Compose to attach that explicitly selected volume.
+export function verifyRetainedVolume(volume, environment, runDocker = docker) {
+  if (!/^[a-z0-9][a-z0-9_-]*_pgdata19$/.test(volume))
+    throw new Error("Invalid PostgreSQL volume.");
+  try {
+    const endpoint = environment.DOCKER_CONTEXT
+      ? runDocker(
+          ["context", "inspect", "--format", "{{.Endpoints.docker.Host}}"],
+          environment,
+        )
+      : environment.DOCKER_HOST ||
+        runDocker(
+          ["context", "inspect", "--format", "{{.Endpoints.docker.Host}}"],
+          environment,
+        );
+    if (!endpoint.startsWith("unix://") && !endpoint.startsWith("npipe://"))
+      throw new Error("Local Docker is required.");
+    runDocker(
+      [
+        "run",
+        "--rm",
+        "--pull=never",
+        "--network=none",
+        "--read-only",
+        "--cap-drop=ALL",
+        "--security-opt=no-new-privileges",
+        "--no-healthcheck",
+        "--user=postgres",
+        "--label=streamer.layout-probe=true",
+        "--mount",
+        `type=volume,source=${volume},target=/var/lib/postgresql,readonly,volume-nocopy`,
+        "--entrypoint=/bin/sh",
+        POSTGRES_IMAGE,
+        "-ec",
+        'test ! -e /var/lib/postgresql/PG_VERSION && test ! -e /var/lib/postgresql/data/PG_VERSION && test "$(cat /var/lib/postgresql/19/docker/PG_VERSION 2>/dev/null)" = 19 && test -s /var/lib/postgresql/19/docker/global/pg_control',
+      ],
+      environment,
+    );
+  } catch {
+    throw new Error(
+      "Retained PostgreSQL volume could not be verified read-only; startup blocked.",
     );
   }
 }
@@ -136,6 +193,7 @@ export function checkPostgresLayout(environment = process.env) {
     volumes,
   });
   assertSelection(layout, project, environment.STREAMER_POSTGRES19_PREFIX);
+  if (layout === "retained") verifyRetainedVolume(volume, env);
   return env;
 }
 

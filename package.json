@@ -12,7 +12,7 @@
     "dev": "npm run dev:server & npm run dev:stream-server & sleep 2 && npm run dev:mobile",
     "dev:db": "node scripts/dev-database.cjs start",
     "dev:db:status": "node scripts/dev-database.cjs status",
-    "dev:db:test": "node --test scripts/dev-database.test.cjs",
+    "dev:db:test": "node --test scripts/dev-database.test.cjs scripts/check-postgres-layout.test.mjs scripts/test-postgres-persistence.test.mjs scripts/test-postgres-restore.test.mjs",
     "dev:server": "node scripts/dev-database.cjs prepare && node scripts/dev-runtime.cjs npm --port 3001 -- run dev --workspace=server",
     "dev:mobile": "node scripts/dev-runtime.cjs npm -- run start --workspace=apps/mobile",
     "dev:mobile:web": "node scripts/dev-runtime.cjs npm --port 8081 -- run web --workspace=apps/mobile -- --port 8081",

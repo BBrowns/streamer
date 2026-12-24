@@ -100,7 +100,11 @@ npm run dev:db
 ```
 
 The launcher checks the project, container and volumes before Compose starts.
-An existing or ambiguous layout blocks startup. Direct Compose also requires
+After `docker compose down`, a retained volume requires the same explicit
+project prefix. The launcher checks its PostgreSQL 19 data read-only using the
+pinned local image before restarting. A missing image, unexpected data or an
+ambiguous layout blocks startup. Preserve the volume and inspect it before
+retrying. Direct Compose also requires
 `STREAMER_POSTGRES19_PREFIX` to be set explicitly. The new project uses `db19` and `server19` with
 `streamer-db-19` and `streamer-server-19`. These identities keep the legacy
 database and server separate. Do not override the project name to the legacy
