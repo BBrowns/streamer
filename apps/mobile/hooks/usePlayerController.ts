@@ -51,6 +51,11 @@ interface UsePlayerControllerProps {
   onCompleted?: () => void;
   onPrematureEnd?: () => void;
   onDiagnosticEvent?: (event: PlaybackDiagnosticEvent) => void;
+  onPlaybackIntent?: (intent: "play" | "pause") => boolean | void;
+  onSeekIntent?: (
+    position: number,
+    source: "command" | "sync",
+  ) => boolean | void;
 }
 
 const PROGRESS_REPORT_INTERVAL = 15_000;
@@ -80,6 +85,8 @@ export function usePlayerController({
   onCompleted,
   onPrematureEnd,
   onDiagnosticEvent,
+  onPlaybackIntent,
+  onSeekIntent,
 }: UsePlayerControllerProps) {
   const currentStream = usePlayerStore((s) => s.currentStream);
   const mediaInfo = usePlayerStore((s) => s.mediaInfo);
@@ -706,19 +713,31 @@ export function usePlayerController({
 
   // 5. Sync Event Handlers
   useEffect(() => {
+    const applyIntent = (intent: "play" | "pause", onlyIfNeeded = false) => {
+      if (!player || onPlaybackIntent?.(intent) === false) return false;
+      if (intent === "play") {
+        if (!onlyIfNeeded || !player.playing) player.play();
+      } else if (!onlyIfNeeded || player.playing) {
+        player.pause();
+      }
+      return true;
+    };
     const handleRemoteCommand = (cmd: any) => {
       if (!player) return;
       switch (cmd.action) {
         case "play":
-          player.play();
+          applyIntent("play");
           showControls();
           break;
         case "pause":
-          player.pause();
+          applyIntent("pause");
           showControls();
           break;
         case "seek":
-          if (cmd.data?.position !== undefined) {
+          if (
+            cmd.data?.position !== undefined &&
+            onSeekIntent?.(cmd.data.position, "command") !== false
+          ) {
             void performConfirmedSeek(cmd.data.position)
               .then(recordExplicitSeek)
               .catch(() => undefined);
@@ -733,9 +752,12 @@ export function usePlayerController({
     const handlePlaybackSync = (data: any) => {
       if (!player || data.itemId !== mediaInfo?.itemId) return;
       const diff = Math.abs(getCurrentTime() - data.position);
-      if (data.status === "playing" && !player.playing) player.play();
-      else if (data.status === "paused" && player.playing) player.pause();
+      let canApply = true;
+      if (data.status === "playing") canApply = applyIntent("play", true);
+      if (data.status === "paused") canApply = applyIntent("pause", true);
       if (diff > 3) {
+        const canSeek = onSeekIntent?.(data.position, "sync") !== false;
+        if (!canApply || !canSeek) return;
         void performConfirmedSeek(data.position)
           .then(recordExplicitSeek)
           .catch(() => undefined);
@@ -761,6 +783,8 @@ export function usePlayerController({
     onClose,
     performConfirmedSeek,
     player,
+    onPlaybackIntent,
+    onSeekIntent,
     getCurrentTime,
     recordExplicitSeek,
     showControls,

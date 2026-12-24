@@ -1,4 +1,5 @@
 import { act, renderHook, waitFor } from "@testing-library/react-native";
+import { DeviceEventEmitter } from "react-native";
 import type { Stream } from "@streamer/shared";
 import { usePlayerStore } from "../../stores/playerStore";
 import { usePlayerController } from "../usePlayerController";
@@ -153,6 +154,116 @@ describe("usePlayerController playback launch intent", () => {
     usePlayerStore.setState({
       subscribeToStreamMetrics: mockSubscribeToStreamMetrics,
     });
+  });
+
+  it("routes remote play and pause through the playback intent owner", async () => {
+    const player = createMockPlayer();
+    const onPlaybackIntent = jest.fn(() => false);
+    const commitSeek = jest.fn(async (position: number) => position);
+    startSession({ type: "play" });
+    const screen = await renderHook(() =>
+      usePlayerController({
+        player,
+        playbackUri: "https://cdn.example.test/resolved.mp4",
+        onClose: jest.fn(),
+        showControls: jest.fn(),
+        onPlaybackIntent,
+        commitSeek,
+      }),
+    );
+    player.play.mockClear();
+    player.pause.mockClear();
+    await act(() => {
+      DeviceEventEmitter.emit("REMOTE_COMMAND", { action: "play" });
+      DeviceEventEmitter.emit("REMOTE_COMMAND", { action: "pause" });
+      DeviceEventEmitter.emit("playback_update", {
+        itemId: "tt-launch",
+        status: "playing",
+        position: 50,
+      });
+    });
+    expect(onPlaybackIntent.mock.calls).toEqual([
+      ["play"],
+      ["pause"],
+      ["play"],
+    ]);
+    expect(player.play).not.toHaveBeenCalled();
+    expect(player.pause).not.toHaveBeenCalled();
+    expect(commitSeek).not.toHaveBeenCalled();
+    onPlaybackIntent.mockReturnValue(true);
+    await act(() => {
+      DeviceEventEmitter.emit("REMOTE_COMMAND", { action: "play" });
+      DeviceEventEmitter.emit("REMOTE_COMMAND", { action: "pause" });
+    });
+    expect(player.play).toHaveBeenCalledTimes(1);
+    expect(player.pause).toHaveBeenCalledTimes(1);
+    await screen.unmount();
+  });
+
+  it("defers remote seeks while the fallback owns position restoration", async () => {
+    const player = createMockPlayer();
+    const commitSeek = jest.fn(async (position: number) => position);
+    const onSeekIntent = jest.fn(() => false);
+    startSession({ type: "play" });
+    const screen = await renderHook(() =>
+      usePlayerController({
+        player,
+        playbackUri: "https://cdn.example.test/resolved.mp4",
+        onClose: jest.fn(),
+        showControls: jest.fn(),
+        commitSeek,
+        onSeekIntent,
+      }),
+    );
+    await act(() => {
+      DeviceEventEmitter.emit("REMOTE_COMMAND", {
+        action: "seek",
+        data: { position: 42 },
+      });
+      DeviceEventEmitter.emit("playback_update", {
+        itemId: "tt-launch",
+        position: 60,
+      });
+      DeviceEventEmitter.emit("playback_update", {
+        itemId: "tt-launch",
+        position: 0,
+      });
+      DeviceEventEmitter.emit("REMOTE_COMMAND", {
+        action: "seek",
+        data: { position: 0 },
+      });
+    });
+    expect(onSeekIntent).toHaveBeenCalledTimes(3);
+    expect(onSeekIntent).toHaveBeenNthCalledWith(1, 42, "command");
+    expect(onSeekIntent).toHaveBeenNthCalledWith(2, 60, "sync");
+    expect(onSeekIntent).toHaveBeenNthCalledWith(3, 0, "command");
+    expect(commitSeek).not.toHaveBeenCalled();
+    await screen.unmount();
+  });
+
+  it("reports a remote playing intent even before a pending pause is reflected", async () => {
+    const player = createMockPlayer();
+    const onPlaybackIntent = jest.fn(() => false);
+    startSession({ type: "play" });
+    const screen = await renderHook(() =>
+      usePlayerController({
+        player,
+        playbackUri: "https://cdn.example.test/resolved.mp4",
+        onClose: jest.fn(),
+        showControls: jest.fn(),
+        onPlaybackIntent,
+      }),
+    );
+    player.playing = true;
+    await act(() => {
+      DeviceEventEmitter.emit("playback_update", {
+        itemId: "tt-launch",
+        status: "playing",
+        position: 0,
+      });
+    });
+    expect(onPlaybackIntent).toHaveBeenCalledWith("play");
+    await screen.unmount();
   });
 
   it("adopts the session-owned prepared runtime without legacy resolution or cleanup", async () => {

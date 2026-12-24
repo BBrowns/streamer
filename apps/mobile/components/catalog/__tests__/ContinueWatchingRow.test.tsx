@@ -196,7 +196,10 @@ describe("ContinueWatchingRow", () => {
     await fireEvent.press(
       screen.getAllByLabelText("View Details: Example Episode")[0],
     );
-    expect(mockPush).toHaveBeenCalledWith("/detail/series/tt0903747");
+    expect(mockPush).toHaveBeenCalledWith({
+      pathname: "/detail/[type]/[id]",
+      params: { type: "series", id: "tt0903747", season: "1", episode: "2" },
+    });
   });
 
   it("removes an item from continue watching", async () => {
@@ -322,5 +325,46 @@ describe("ContinueWatchingRow", () => {
     expect(
       screen.getByText("Start a movie or episode and it will appear here."),
     ).toBeTruthy();
+  });
+  it("keeps Specials in the label, detail route and resume request", async () => {
+    hooks.useContinueWatching.mockReturnValue({
+      isLoading: false,
+      data: [
+        {
+          id: "progress-special",
+          userId: "user-1",
+          type: "series",
+          itemId: "series-special",
+          title: "Special",
+          season: 0,
+          episode: 2,
+          currentTime: 60,
+          duration: 120,
+          durationSource: "media",
+        },
+      ],
+    });
+    mockPlayBest.mockResolvedValue({
+      ok: false,
+      error: { message: "Unavailable" },
+    });
+    const screen = await render(<ContinueWatchingRow />);
+    expect(screen.getByText("S0 E2")).toBeTruthy();
+    await fireEvent.press(screen.getByLabelText("View Details: Special"));
+    expect(mockPush).toHaveBeenCalledWith({
+      pathname: "/detail/[type]/[id]",
+      params: {
+        type: "series",
+        id: "series-special",
+        season: "0",
+        episode: "2",
+      },
+    });
+    await fireEvent.press(
+      screen.getByLabelText("Resume Special, 1 minutes remaining"),
+    );
+    expect(mockPlayBest).toHaveBeenCalledWith(
+      expect.objectContaining({ season: 0, episode: 2 }),
+    );
   });
 });

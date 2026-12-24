@@ -19,6 +19,16 @@ export function isValidEpisodeCoordinates(value: {
   );
 }
 
+/** Only a complete series coordinate pair identifies an episode. */
+export function getSeriesEpisodeCoordinates(
+  type: string,
+  value: { season?: unknown; episode?: unknown },
+): EpisodeCoordinates | undefined {
+  return type === "series" && isValidEpisodeCoordinates(value)
+    ? { season: value.season, episode: value.episode }
+    : undefined;
+}
+
 export function parseEpisodeRouteParams(
   season: string | string[] | undefined,
   episode: string | string[] | undefined,

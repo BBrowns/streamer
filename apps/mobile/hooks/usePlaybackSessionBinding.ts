@@ -21,6 +21,11 @@ import {
 import {
   cancelPlaybackSession,
   advancePlaybackSessionAfterFailure,
+  reportPlaybackStall,
+  canRecoverPlaybackStall,
+  getPlaybackRemainingBudgetMs,
+  getConfirmedPlaybackPosition,
+  getAutomaticPlaybackAttemptCount,
   resolvePlaybackSession,
   inheritAutomaticPlayAttempts,
 } from "../services/playback/PlaybackSessionPlaybackService";
@@ -96,6 +101,7 @@ export interface PlaybackSessionBinding {
   ) => void;
   /** Returns the current session known to the binding, if any. */
   getOwnedSessionId: () => string | null;
+  reportStall: () => Promise<boolean>;
   tryAdvanceToFallback: (
     error: ReturnType<typeof createPlaybackRuntimeError>,
     reason?: string | null,
@@ -213,11 +219,10 @@ export function usePlaybackSessionBinding({
       if (previousPlan?.sourceDiscovery?.status !== "partial") return false;
       const previousSession =
         usePlaybackSessionStore.getState().sessions[sessionId];
-      const usedAttempts =
-        previousSession?.attempts.filter(
-          (attempt) => attempt.status !== "pending",
-        ).length ?? 0;
+      const usedAttempts = getAutomaticPlaybackAttemptCount(sessionId);
       if (usedAttempts >= 5) return false;
+      const remainingMs = getPlaybackRemainingBudgetMs(sessionId);
+      if (remainingMs <= 0) return false;
 
       const replan = (async () => {
         partialReplanAttemptsRef.current.add(replanKey);
@@ -233,8 +238,18 @@ export function usePlaybackSessionBinding({
         setStreamStatus("loading_metrics");
         setRuntimeState("planning");
         let replacement;
+        let timedOut = false;
+        const timer = setTimeout(() => {
+          timedOut = true;
+          controller.abort();
+        }, remainingMs);
         try {
-          replacement = await playBest(
+          const cancelled = new Promise<null>((resolve) => {
+            controller.signal.addEventListener("abort", () => resolve(null), {
+              once: true,
+            });
+          });
+          const planning = playBest(
             {
               type: mediaInfo.type,
               id: mediaInfo.itemId,
@@ -249,11 +264,22 @@ export function usePlaybackSessionBinding({
               awaitCompleteDiscovery: true,
               signal: controller.signal,
             },
-          );
+          ).then((result) => {
+            if (controller.signal.aborted) {
+              discardSession(
+                result.sessionId,
+                "Partial discovery recovery was cancelled.",
+              );
+            }
+            return result;
+          });
+          replacement = await Promise.race([planning, cancelled]);
+          if (!replacement) return !timedOut;
         } catch {
           // Escape/Close owns this controller; a late rejection is handled.
-          return controller.signal.aborted;
+          return controller.signal.aborted && !timedOut;
         } finally {
+          clearTimeout(timer);
           if (partialReplanControllerRef.current === controller) {
             partialReplanControllerRef.current = null;
           }
@@ -283,17 +309,14 @@ export function usePlaybackSessionBinding({
           return false;
         }
 
-        cancelPlaybackSession(
-          sessionId,
-          "Trying sources returned after partial discovery.",
-        );
-        usePlaybackSessionStore.getState().removeSession(sessionId);
-        launchOwnedSessionIdRef.current = replacement.sessionId;
         inheritAutomaticPlayAttempts(
           replacement.sessionId,
           usedAttempts,
           previousPlan.orderedCandidates,
+          sessionId,
         );
+        usePlaybackSessionStore.getState().removeSession(sessionId);
+        launchOwnedSessionIdRef.current = replacement.sessionId;
         setPlaybackUri(null);
         setSessionStream(
           replacement.stream,
@@ -310,6 +333,10 @@ export function usePlaybackSessionBinding({
       try {
         return await replan;
       } finally {
+        cancelPlaybackSession(
+          sessionId,
+          "Trying sources returned after partial discovery.",
+        );
         if (partialReplanPromisesRef.current.get(replanKey) === replan) {
           partialReplanPromisesRef.current.delete(replanKey);
         }
@@ -328,12 +355,28 @@ export function usePlaybackSessionBinding({
     async (
       error: ReturnType<typeof createPlaybackRuntimeError>,
       reason?: string | null,
+      stalled = false,
     ) => {
       if (fallbackInFlightRef.current) return true;
+      if (
+        stalled &&
+        (!playbackSessionId ||
+          !playbackCandidateId ||
+          !playbackAttemptId ||
+          !canRecoverPlaybackStall(
+            playbackSessionId,
+            playbackCandidateId,
+            playbackAttemptId,
+          ))
+      ) {
+        return true; // An obsolete signal has no UI or session effects.
+      }
       recordDiagnostic({ type: "fallback" });
       const playerState = usePlayerStore.getState();
       const continuity = captureFallbackContinuity({
-        currentTime: playerState.currentTime,
+        currentTime: playbackSessionId
+          ? (getConfirmedPlaybackPosition(playbackSessionId) ?? 0)
+          : playerState.currentTime,
         isPlaying: playerState.isPlaying,
         sourceUri: `${playbackCandidateId || "legacy"}:${playbackUri || ""}`,
         attempt: ++fallbackAttemptRef.current,
@@ -360,12 +403,18 @@ export function usePlaybackSessionBinding({
       try {
         if (playbackSessionId && playbackCandidateId && playbackAttemptId) {
           setPlaybackUri(null);
-          const result = await advancePlaybackSessionAfterFailure(
-            playbackSessionId,
-            playbackCandidateId,
-            playbackAttemptId,
-            error,
-          );
+          const result = stalled
+            ? await reportPlaybackStall(
+                playbackSessionId,
+                playbackCandidateId,
+                playbackAttemptId,
+              )
+            : await advancePlaybackSessionAfterFailure(
+                playbackSessionId,
+                playbackCandidateId,
+                playbackAttemptId,
+                error,
+              );
           if (!result.ok) {
             if (await tryReplanPartialPlayback(playbackSessionId)) {
               fallbackAdvanced = true;
@@ -536,6 +585,19 @@ export function usePlaybackSessionBinding({
     [cancelOwnedPlayback],
   );
 
+  const reportStall = useCallback(
+    () =>
+      tryAdvanceToFallback(
+        createPlaybackRuntimeError("PLAYBACK_TIMEOUT", undefined, {
+          retryable: true,
+          shouldFallback: true,
+        }),
+        undefined,
+        true,
+      ),
+    [tryAdvanceToFallback],
+  );
+
   return {
     launchOwnedSessionIdRef,
     partialReplanControllerRef,
@@ -545,5 +607,6 @@ export function usePlaybackSessionBinding({
     cancelOwnedPlayback,
     getOwnedSessionId,
     tryAdvanceToFallback,
+    reportStall,
   };
 }

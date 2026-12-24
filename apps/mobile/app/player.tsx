@@ -83,18 +83,31 @@ import { beginPlaybackLaunch } from "../services/playback/PlaybackLaunchService"
 import {
   cancelPlaybackSession,
   getActivePlaybackSourceRuntime,
+  confirmPlaybackProgress,
+  markPlaybackLeaseStarted,
+  getPlaybackFirstFrameTimeoutMs,
+  getPlaybackRecoveryRemainingMs,
+  expirePlaybackRecovery,
   markPlaybackSessionBuffering,
   markPlaybackSessionPlaying,
 } from "../services/playback/PlaybackSessionPlaybackService";
 import { PlaybackStatusPanel } from "../components/ui/PlaybackStatusPanel";
 import {
   PLAYBACK_SEEK_GRACE_PERIOD_MS,
-  PLAYBACK_STALL_CHECK_INTERVAL_MS,
   hasPlaybackProgressed,
-  shouldAdvanceAfterPlaybackStall,
+  hasConfirmedPlaybackStart,
+  applyPlaybackIntent,
+  restoreLatestFallbackPosition,
+  shouldPlayWhenSourceReady,
+  isCurrentPlaybackLease,
+  normalizePlaybackProgress,
+  playbackMonotonicNow,
+  startPlaybackStallWatchdog,
+  watchPlaybackRecoveryDeadline,
 } from "../components/player/playbackStallWatchdog";
 import { createMediaPlayerAdapter } from "../services/playback/mediaPlayerAdapters";
 import type { MediaSeekOptions } from "../services/playback/MediaPlayerAdapter";
+import type { ExpoVideoPlayerLike } from "../services/playback/mediaPlayerAdapters/ExpoVideoAdapterBase";
 import {
   createHlsPlayerFacade,
   HlsWebVideoAdapter,
@@ -272,7 +285,6 @@ export default function PlayerScreen() {
 
   const activeGatewayJobId = activeSession?.gatewayJobId;
   const playbackSessionCreatedAt = activeSession?.createdAt;
-  const playbackSessionTimeoutBudgetMs = activeSession?.timeoutBudgetMs;
 
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [sourceSelectionOpen, setSourceSelectionOpen] = useState(false);
@@ -335,7 +347,7 @@ export default function PlayerScreen() {
   const previewControlsRef = useRef(previewControls);
   const playerVisibleRef = useRef(getPlayerVisibility());
   const playbackStartedRef = useRef(false);
-  const lastPlaybackProgressAtRef = useRef(Date.now());
+  const lastPlaybackProgressAtRef = useRef(playbackMonotonicNow());
   const lastPlaybackProgressRef = useRef({
     currentTime: undefined as number | undefined,
     bufferedPosition: undefined as number | undefined,
@@ -346,6 +358,8 @@ export default function PlayerScreen() {
   const seekableHandoffInFlightRef = useRef(false);
   const seekableHandoffShouldResumeRef = useRef<boolean | null>(null);
   const pausedAfterSeekableHandoffRef = useRef(false);
+  const pausedFallbackStreamRef = useRef<unknown>(null);
+  const fallbackSeekControllerRef = useRef<AbortController | null>(null);
   const playbackDiagnosticsRecorderRef = useRef(
     new PlaybackDiagnosticsRecorder(),
   );
@@ -411,6 +425,7 @@ export default function PlayerScreen() {
     cancelOwnedPlayback,
     getOwnedSessionId,
     tryAdvanceToFallback,
+    reportStall,
   } = usePlaybackSessionBinding({
     mediaInfo,
     planningLaunchId,
@@ -507,7 +522,7 @@ export default function PlayerScreen() {
       // Time spent in the background is not a playback stall. Start a fresh
       // bounded observation window when the viewer returns to the player.
       if (!wasVisible && isVisible && playbackStartedRef.current) {
-        lastPlaybackProgressAtRef.current = Date.now();
+        lastPlaybackProgressAtRef.current = playbackMonotonicNow();
       }
     };
 
@@ -529,7 +544,7 @@ export default function PlayerScreen() {
   }, []);
 
   const markIntentionalSeek = useCallback(() => {
-    const now = Date.now();
+    const now = playbackMonotonicNow();
     seekingUntilRef.current = now + PLAYBACK_SEEK_GRACE_PERIOD_MS;
     lastPlaybackProgressAtRef.current = now;
   }, []);
@@ -871,7 +886,7 @@ export default function PlayerScreen() {
     (p) => {
       p.staysActiveInBackground = true;
       p.showNowPlayingNotification = true;
-      if (!hlsPlaybackRequested) p.play();
+      if (!hlsPlaybackRequested && !pendingFallbackRestoreRef.current) p.play();
     },
   );
   const platformPiPSupported = useMemo(() => {
@@ -971,7 +986,50 @@ export default function PlayerScreen() {
   );
   const audioReplacementInFlightRef = useRef(false);
 
+  const isCurrentLease = useCallback(() => {
+    const state = usePlayerStore.getState();
+    const session = playbackSessionId
+      ? usePlaybackSessionStore.getState().sessions[playbackSessionId]
+      : null;
+    return isCurrentPlaybackLease(
+      {
+        stream: currentStream,
+        sessionId: playbackSessionId,
+        candidateId: playbackCandidateId,
+        attemptId: playbackAttemptId,
+      },
+      {
+        stream: state.currentStream,
+        sessionId: state.playbackSessionId,
+        candidateId: state.playbackCandidateId,
+        attemptId: state.playbackAttemptId,
+      },
+      session,
+    );
+  }, [
+    currentStream,
+    playbackSessionId,
+    playbackCandidateId,
+    playbackAttemptId,
+  ]);
+
   const handleFirstFrameRendered = useCallback(() => {
+    if (
+      !isCurrentLease() ||
+      fallbackInFlightRef.current ||
+      previewControlsRef.current ||
+      activeCastRef.current ||
+      pausedFallbackStreamRef.current === currentStream ||
+      pausedAfterSeekableHandoffRef.current ||
+      seekableHandoffShouldResumeRef.current === false
+    )
+      return;
+    if (
+      !playbackStartedRef.current &&
+      playbackSessionId &&
+      getPlaybackFirstFrameTimeoutMs(playbackSessionId) <= 0
+    )
+      return;
     dispatchRuntimeViewEvent({ type: "first_frame_rendered" });
     const createdAt = playbackSessionCreatedAt
       ? Date.parse(playbackSessionCreatedAt)
@@ -995,10 +1053,24 @@ export default function PlayerScreen() {
     if (!playbackStartedRef.current) {
       playbackStartedRef.current = true;
       setHasPlaybackStarted(true);
-      lastPlaybackProgressAtRef.current = Date.now();
+      lastPlaybackProgressAtRef.current = playbackMonotonicNow();
     }
     if (playbackSessionId) {
       markPlaybackSessionPlaying(playbackSessionId);
+      if (
+        playbackCandidateId &&
+        playbackAttemptId &&
+        mediaAdapter.snapshot().playing &&
+        !previewControlsRef.current &&
+        !activeCastRef.current &&
+        playbackMonotonicNow() >= seekingUntilRef.current
+      ) {
+        markPlaybackLeaseStarted(
+          playbackSessionId,
+          playbackCandidateId,
+          playbackAttemptId,
+        );
+      }
     }
     setBuffering(false);
     setPlaying(mediaAdapter.snapshot().playing);
@@ -1006,121 +1078,42 @@ export default function PlayerScreen() {
     setFallbackStatusMessage(null);
   }, [
     playbackSessionId,
+    playbackCandidateId,
+    playbackAttemptId,
+    isCurrentLease,
+    currentStream,
     playbackSessionCreatedAt,
     mediaAdapter,
-    player,
     recordDiagnostic,
     setBuffering,
     setPlaying,
     setStreamStatus,
   ]);
 
-  // HLS on web/Electron has its own HTMLMediaElement lifecycle. Keep it on
-  // the same application-facing adapter so controls, first-frame state and
-  // progress reporting do not observe the unused Expo player.
   useEffect(() => {
-    if (!hlsAdapter || !playbackUri || !currentStream) return;
+    if (!controllerPlayer || !playbackUri || !currentStream) return;
+    const activePlayer: ExpoVideoPlayerLike = controllerPlayer;
+    let subscribed = true;
+    const listen = (
+      event: string,
+      listener: (payload?: Record<string, unknown>) => void,
+    ) =>
+      activePlayer.addListener?.(event, (payload) => {
+        if (subscribed && isCurrentLease()) listener(payload ?? {});
+      });
 
     dispatchRuntimeViewEvent({ type: "media_loading" });
-    setBuffering(true);
+    if (!hlsAdapter) player.timeUpdateEventInterval = 1;
     playbackStartedRef.current = false;
     setHasPlaybackStarted(false);
-
-    const unsubscribe = hlsAdapter.subscribe((event) => {
-      if (event.type === "status_changed") {
-        if (event.status === "loading") {
-          setBuffering(true);
-          return;
-        }
-        if (event.status === "ready") {
-          // Audio-variant replacement owns its own ready/pause decision. Do
-          // not let the initial HLS observer auto-play a source while a
-          // failed replacement is being rolled back.
-          if (audioReplacementInFlightRef.current) return;
-          dispatchRuntimeViewEvent({ type: "media_ready", shouldPlay: true });
-          hlsAdapter.play();
-          return;
-        }
-        if (event.status === "error") {
-          if (audioReplacementInFlightRef.current) return;
-          const failure = createPlaybackRuntimeError(
-            "SOURCE_UNAVAILABLE",
-            t("player.errors.playbackFailed"),
-            { retryable: true, shouldFallback: false },
-          );
-          void tryAdvanceToFallback(failure, failure.message).then(
-            (advanced) => {
-              if (advanced) return;
-              setBuffering(false);
-              setPlaying(false);
-              setRuntimeFailure(failure);
-            },
-          );
-        }
-        return;
-      }
-
-      if (event.type === "first_frame_rendered") {
-        handleFirstFrameRendered();
-        return;
-      }
-
-      if (event.type === "playing_changed") {
-        setPlaying(event.playing);
-        dispatchRuntimeViewEvent({
-          type: "playing_changed",
-          isPlaying: event.playing,
-        });
-        if (event.playing) setStreamStatus("playing");
-        return;
-      }
-
-      if (event.type === "time_updated") {
-        const snapshot = hlsAdapter.snapshot();
-        setProgress(snapshot.currentTime, snapshot.duration);
-        return;
-      }
-
-      if (event.type === "seek_rejected") {
-        setFallbackStatusMessage(
-          t("player.controls.seekOutsideWindow", {
-            defaultValue:
-              "That position is not ready yet. Scrubbing is limited to the prepared window.",
-          }),
-        );
-      }
-    });
-
-    return () => unsubscribe();
-  }, [
-    currentStream,
-    dispatchRuntimeViewEvent,
-    handleFirstFrameRendered,
-    hlsAdapter,
-    playbackUri,
-    setBuffering,
-    setPlaying,
-    setProgress,
-    setRuntimeFailure,
-    setStreamStatus,
-    setFallbackStatusMessage,
-    t,
-    tryAdvanceToFallback,
-  ]);
-
-  useEffect(() => {
-    if (hlsAdapter || !player || !playbackUri || !currentStream) return;
-
-    dispatchRuntimeViewEvent({ type: "media_loading" });
-    player.timeUpdateEventInterval = 1;
-    playbackStartedRef.current = false;
-    setHasPlaybackStarted(false);
-    setSeekableCacheStatus("not_started");
-    setSeekableHandoffApplied(false);
-    seekableHandoffInFlightRef.current = false;
-    seekableHandoffShouldResumeRef.current = null;
-    pausedAfterSeekableHandoffRef.current = false;
-    lastPlaybackProgressAtRef.current = Date.now();
+    if (!hlsAdapter) {
+      setSeekableCacheStatus("not_started");
+      setSeekableHandoffApplied(false);
+      seekableHandoffInFlightRef.current = false;
+      seekableHandoffShouldResumeRef.current = null;
+      pausedAfterSeekableHandoffRef.current = false;
+    }
+    lastPlaybackProgressAtRef.current = playbackMonotonicNow();
     lastPlaybackProgressRef.current = {
       currentTime: undefined,
       bufferedPosition: undefined,
@@ -1152,6 +1145,7 @@ export default function PlayerScreen() {
       // paused before the seekable-cache handoff. Those events describe media
       // readiness, not an explicit request to resume.
       if (
+        pausedFallbackStreamRef.current === currentStream ||
         pausedAfterSeekableHandoffRef.current ||
         (seekableHandoffInFlightRef.current &&
           seekableHandoffShouldResumeRef.current === false)
@@ -1170,11 +1164,34 @@ export default function PlayerScreen() {
     };
 
     const markPlaybackStarted = () => {
+      if (
+        !playbackStartedRef.current &&
+        playbackSessionId &&
+        getPlaybackFirstFrameTimeoutMs(playbackSessionId) <= 0
+      )
+        return false;
       if (!playbackStartedRef.current) {
         playbackStartedRef.current = true;
         setHasPlaybackStarted(true);
-        lastPlaybackProgressAtRef.current = Date.now();
+        lastPlaybackProgressAtRef.current = playbackMonotonicNow();
+        if (
+          playbackSessionId &&
+          playbackCandidateId &&
+          playbackAttemptId &&
+          activePlayer.playing &&
+          !previewControlsRef.current &&
+          !activeCastRef.current &&
+          playbackMonotonicNow() >= seekingUntilRef.current &&
+          usePlayerStore.getState().currentStream === currentStream
+        ) {
+          markPlaybackLeaseStarted(
+            playbackSessionId,
+            playbackCandidateId,
+            playbackAttemptId,
+          );
+        }
       }
+      return true;
     };
 
     const formatPlaybackError = (fallback?: string) => {
@@ -1186,151 +1203,200 @@ export default function PlayerScreen() {
       return fallback || t("player.errors.playbackFailed");
     };
 
-    const statusSub = player.addListener(
-      "statusChange",
-      ({ status, error }: any) => {
-        if (
-          status === "loading" ||
-          status === "readyToPlay" ||
-          status === "error"
-        ) {
-          recordPlaybackDebugEvent({
-            category: "playback",
-            message: "player.status_changed",
-            data: {
-              status,
-              sourceKind: currentStream?.infoHash
-                ? "torrent"
-                : currentStream?.url
-                  ? "url"
-                  : "unknown",
-              hasPlaybackUri: Boolean(playbackUri),
-              mediaErrorCode:
-                typeof error?.code === "string"
-                  ? error.code.slice(0, 80)
-                  : undefined,
-            },
-          });
-        }
-        if (status === "loading") {
-          markLoading();
-          return;
-        }
-
-        if (status === "readyToPlay") {
-          dispatchRuntimeViewEvent({
-            type: "media_ready",
-            shouldPlay:
-              Boolean(player.playing) &&
-              !pausedAfterSeekableHandoffRef.current &&
-              seekableHandoffShouldResumeRef.current !== false,
-          });
-          setBuffering(true);
-          return;
-        }
-
-        if (status === "error") {
-          const message = formatPlaybackError(error?.message);
-          const runtimeFailure = mapPlaybackMessageToRuntimeFailure(
-            message,
-            "SOURCE_UNAVAILABLE",
-            {
-              retryable: true,
-              shouldFallback: false,
-            },
-          ).error;
-          void tryAdvanceToFallback(runtimeFailure, message).then(
-            (advanced) => {
-              if (advanced) return;
-              setBuffering(false);
-              setPlaying(false);
-              setRuntimeFailure(runtimeFailure);
-            },
-          );
-        }
-      },
-    );
-
-    const playingSub = player.addListener(
-      "playingChange",
-      ({ isPlaying }: any) => {
-        setPlaying(isPlaying);
-        dispatchRuntimeViewEvent({
-          type: "playing_changed",
-          isPlaying: Boolean(isPlaying),
+    const statusSub = listen("statusChange", ({ status, error }: any) => {
+      if (
+        status === "loading" ||
+        status === "readyToPlay" ||
+        status === "error"
+      ) {
+        recordPlaybackDebugEvent({
+          category: "playback",
+          message: "player.status_changed",
+          data: {
+            status,
+            sourceKind: currentStream?.infoHash
+              ? "torrent"
+              : currentStream?.url
+                ? "url"
+                : "unknown",
+            hasPlaybackUri: Boolean(playbackUri),
+            mediaErrorCode:
+              typeof error?.code === "string"
+                ? error.code.slice(0, 80)
+                : undefined,
+          },
         });
-        if (isPlaying) {
-          if (
-            seekableHandoffInFlightRef.current &&
-            seekableHandoffShouldResumeRef.current === false
-          ) {
-            return;
-          }
-          // A real play event after a paused handoff is the user's explicit
-          // resume intent, so subsequent media-ready events may be playing.
-          pausedAfterSeekableHandoffRef.current = false;
-          if (playbackStartedRef.current) markPlaying();
-        }
-      },
-    );
+      }
+      if (status === "loading") {
+        markLoading();
+        return;
+      }
 
-    const timeSub = player.addListener("timeUpdate", ({ currentTime }: any) => {
-      const nextProgress = {
-        currentTime:
-          typeof currentTime === "number" && Number.isFinite(currentTime)
-            ? currentTime
-            : undefined,
-        bufferedPosition:
-          typeof player.bufferedPosition === "number" &&
-          Number.isFinite(player.bufferedPosition)
-            ? player.bufferedPosition
-            : undefined,
-      };
+      if (status === "readyToPlay") {
+        if (hlsAdapter && audioReplacementInFlightRef.current) return;
+        const shouldPlay = shouldPlayWhenSourceReady({
+          restoring: Boolean(pendingFallbackRestoreRef.current),
+          pausedAfterHandoff:
+            pausedAfterSeekableHandoffRef.current ||
+            pausedFallbackStreamRef.current === currentStream,
+          resumeAfterHandoff: seekableHandoffShouldResumeRef.current,
+          isHls: Boolean(hlsAdapter),
+          isPlaying: Boolean(activePlayer.playing),
+        });
+        dispatchRuntimeViewEvent({
+          type: "media_ready",
+          shouldPlay,
+        });
+        if (shouldPlay) hlsAdapter?.play();
+        setBuffering(shouldPlay);
+        return;
+      }
+
+      if (status === "error") {
+        if (hlsAdapter && audioReplacementInFlightRef.current) return;
+        const message = formatPlaybackError(error?.message);
+        const runtimeFailure = mapPlaybackMessageToRuntimeFailure(
+          message,
+          "SOURCE_UNAVAILABLE",
+          {
+            retryable: true,
+            shouldFallback: false,
+          },
+        ).error;
+        void tryAdvanceToFallback(runtimeFailure, message).then((advanced) => {
+          if (advanced) return;
+          setBuffering(false);
+          setPlaying(false);
+          setRuntimeFailure(runtimeFailure);
+        });
+      }
+    });
+
+    const firstFrameSub = hlsAdapter
+      ? listen("firstFrameRendered", () => {
+          if (usePlayerStore.getState().currentStream === currentStream)
+            handleFirstFrameRendered();
+        })
+      : undefined;
+
+    const playingSub = listen("playingChange", ({ isPlaying }: any) => {
+      if (isPlaying && pausedFallbackStreamRef.current === currentStream) {
+        activePlayer.pause();
+        return;
+      }
+      setPlaying(isPlaying);
+      dispatchRuntimeViewEvent({
+        type: "playing_changed",
+        isPlaying: Boolean(isPlaying),
+      });
+      if (isPlaying) {
+        if (
+          seekableHandoffInFlightRef.current &&
+          seekableHandoffShouldResumeRef.current === false
+        ) {
+          return;
+        }
+        // A real play event after a paused handoff is the user's explicit
+        // resume intent, so subsequent media-ready events may be playing.
+        pausedAfterSeekableHandoffRef.current = false;
+        lastPlaybackProgressAtRef.current = playbackMonotonicNow();
+        if (playbackStartedRef.current) markPlaying();
+      }
+    });
+
+    const timeSub = listen("timeUpdate", ({ currentTime }: any) => {
+      const previousProgress = lastPlaybackProgressRef.current;
+      const nextProgress = normalizePlaybackProgress(
+        currentTime,
+        activePlayer.bufferedPosition,
+      );
       if (
         hasPlaybackProgressed(lastPlaybackProgressRef.current, nextProgress)
       ) {
-        lastPlaybackProgressAtRef.current = Date.now();
+        lastPlaybackProgressAtRef.current = playbackMonotonicNow();
+        const previousTime = lastPlaybackProgressRef.current.currentTime;
+        if (
+          playbackSessionId &&
+          playbackCandidateId &&
+          playbackAttemptId &&
+          playbackStartedRef.current &&
+          activePlayer.playing &&
+          playbackMonotonicNow() >= seekingUntilRef.current &&
+          typeof previousTime === "number" &&
+          typeof nextProgress.currentTime === "number" &&
+          nextProgress.currentTime > previousTime + 0.05 &&
+          usePlayerStore.getState().currentStream === currentStream
+        ) {
+          if (
+            confirmPlaybackProgress(
+              playbackSessionId,
+              playbackCandidateId,
+              playbackAttemptId,
+              nextProgress.currentTime,
+            )
+          ) {
+            stallFallbackTriggeredRef.current = false;
+          }
+        }
       }
       lastPlaybackProgressRef.current = nextProgress;
 
-      if (nextProgress.currentTime && nextProgress.currentTime > 0) {
-        markPlaybackStarted();
+      if (
+        !hlsAdapter &&
+        !playbackStartedRef.current &&
+        !previewControlsRef.current &&
+        !activeCastRef.current &&
+        hasConfirmedPlaybackStart(
+          previousProgress,
+          nextProgress,
+          Boolean(activePlayer.playing),
+          playbackMonotonicNow() < seekingUntilRef.current,
+        )
+      ) {
+        if (!markPlaybackStarted()) return;
         dispatchRuntimeViewEvent({ type: "first_frame_rendered" });
       }
-      if (nextProgress.currentTime || nextProgress.bufferedPosition) {
+      if (
+        activePlayer.playing &&
+        (nextProgress.currentTime || nextProgress.bufferedPosition)
+      ) {
         markPlaying();
       }
     });
 
-    const sourceSub = player.addListener("sourceLoad", () => {
-      if (player.status === "readyToPlay") {
+    const sourceSub = listen("sourceLoad", () => {
+      if (activePlayer.status === "readyToPlay") {
         dispatchRuntimeViewEvent({
           type: "media_ready",
           shouldPlay:
-            Boolean(player.playing) &&
+            Boolean(activePlayer.playing) &&
+            pausedFallbackStreamRef.current !== currentStream &&
             !pausedAfterSeekableHandoffRef.current &&
             seekableHandoffShouldResumeRef.current !== false,
         });
       }
     });
 
-    const remainingSessionBudgetMs = playbackSessionCreatedAt
-      ? Math.max(
-          0,
-          Date.parse(playbackSessionCreatedAt) +
-            (playbackSessionTimeoutBudgetMs ?? PLAYBACK_START_TIMEOUT_MS) -
-            Date.now(),
-        )
+    const seekRejectedSub = hlsAdapter
+      ? listen("seekRejected", () => {
+          setFallbackStatusMessage(
+            t("player.controls.seekOutsideWindow", {
+              defaultValue:
+                "That position is not ready yet. Scrubbing is limited to the prepared window.",
+            }),
+          );
+        })
+      : undefined;
+
+    const watchdogTimeoutMs = playbackSessionId
+      ? getPlaybackFirstFrameTimeoutMs(playbackSessionId)
       : PLAYBACK_START_TIMEOUT_MS;
-    const watchdogTimeoutMs = Math.min(
-      PLAYBACK_START_TIMEOUT_MS,
-      remainingSessionBudgetMs,
-    );
     const watchdog = setTimeout(() => {
       const state = usePlayerStore.getState();
       if (
-        state.currentStream !== currentStream ||
-        state.streamState === "playing" ||
+        !isCurrentLease() ||
+        playbackStartedRef.current ||
+        pausedFallbackStreamRef.current === currentStream ||
         state.streamState === "error"
       ) {
         return;
@@ -1342,7 +1408,7 @@ export default function PlayerScreen() {
         message,
         {
           retryable: true,
-          shouldFallback: false,
+          shouldFallback: true,
         },
       );
       void tryAdvanceToFallback(timeoutError, message).then((advanced) => {
@@ -1353,79 +1419,118 @@ export default function PlayerScreen() {
       });
     }, watchdogTimeoutMs);
 
-    const stallWatchdog = setInterval(() => {
-      const state = usePlayerStore.getState();
-      const now = Date.now();
-      if (
-        state.currentStream !== currentStream ||
-        state.streamState === "error" ||
-        previewControlsRef.current
-      ) {
-        return;
-      }
-      if (
-        !shouldAdvanceAfterPlaybackStall({
+    const stopStallWatchdog = startPlaybackStallWatchdog(
+      () => {
+        const state = usePlayerStore.getState();
+        if (
+          !isCurrentLease() ||
+          state.streamState === "error" ||
+          previewControlsRef.current
+        )
+          return null;
+        const now = playbackMonotonicNow();
+        return {
           now,
           lastProgressAt: lastPlaybackProgressAtRef.current,
           hasStarted: playbackStartedRef.current,
-          // `playing` is the player's desired playback state. It remains true
-          // while a stream is buffering, but becomes false for an explicit
-          // pause, which is precisely the distinction needed here.
-          isPlaying: Boolean(player.playing),
+          isPlaying: Boolean(
+            activePlayer.playing ||
+            (hlsAdapter && mediaAdapter.snapshot().playbackIntended),
+          ),
           isVisible: playerVisibleRef.current,
           isSeeking: now < seekingUntilRef.current,
           isCasting: Boolean(activeCastRef.current),
           fallbackInFlight:
             fallbackInFlightRef.current || seekableHandoffInFlightRef.current,
           fallbackAlreadyTriggered: stallFallbackTriggeredRef.current,
-        })
-      ) {
-        return;
-      }
-
-      stallFallbackTriggeredRef.current = true;
-      recordDiagnostic({
-        type: "stall",
-        durationMs: now - lastPlaybackProgressAtRef.current,
-      });
-      const fallbackMessage = t("player.status.playbackStalledTryingFallback", {
-        defaultValue:
-          "Playback stopped making progress. Trying another source.",
-      });
-      const timeoutError = createPlaybackRuntimeError(
-        "PLAYBACK_TIMEOUT",
-        t("player.errors.playbackStalled", {
-          defaultValue:
-            "Playback stopped making progress. Try another source or retry.",
-        }),
-        { retryable: true, shouldFallback: false },
-      );
-      void tryAdvanceToFallback(timeoutError, fallbackMessage).then(
-        (advanced) => {
-          if (advanced) return;
+        };
+      },
+      () => {
+        if (!playbackSessionId || !playbackCandidateId || !playbackAttemptId)
+          return;
+        stallFallbackTriggeredRef.current = true;
+        recordDiagnostic({
+          type: "stall",
+          durationMs:
+            playbackMonotonicNow() - lastPlaybackProgressAtRef.current,
+        });
+        void reportStall().then((advanced) => {
+          if (
+            advanced ||
+            usePlayerStore.getState().currentStream !== currentStream
+          )
+            return;
           setBuffering(false);
           setPlaying(false);
-          setRuntimeFailure(timeoutError);
-        },
-      );
-    }, PLAYBACK_STALL_CHECK_INTERVAL_MS);
+          setRuntimeFailure(
+            createPlaybackRuntimeError(
+              "PLAYBACK_TIMEOUT",
+              t("player.errors.playbackStalled", {
+                defaultValue:
+                  "Playback stopped making progress. Try another source or retry.",
+              }),
+              { retryable: true, shouldFallback: false },
+            ),
+          );
+        });
+      },
+    );
+
+    const stopRecoveryDeadline = watchPlaybackRecoveryDeadline(
+      () =>
+        playbackSessionId
+          ? getPlaybackRecoveryRemainingMs(playbackSessionId)
+          : null,
+      () => {
+        if (
+          !playbackSessionId ||
+          !playbackCandidateId ||
+          !playbackAttemptId ||
+          usePlayerStore.getState().currentStream !== currentStream ||
+          !expirePlaybackRecovery(
+            playbackSessionId,
+            playbackCandidateId,
+            playbackAttemptId,
+          )
+        )
+          return;
+        setBuffering(false);
+        setPlaying(false);
+        setRuntimeFailure(
+          createPlaybackRuntimeError("PLAYBACK_TIMEOUT", undefined, {
+            retryable: true,
+            shouldFallback: false,
+          }),
+        );
+      },
+    );
 
     return () => {
-      statusSub.remove();
-      playingSub.remove();
-      timeSub.remove();
-      sourceSub.remove();
+      subscribed = false;
+      firstFrameSub?.remove?.();
+      statusSub?.remove?.();
+      playingSub?.remove?.();
+      timeSub?.remove?.();
+      sourceSub?.remove?.();
+      seekRejectedSub?.remove?.();
       clearTimeout(watchdog);
-      clearInterval(stallWatchdog);
+      stopStallWatchdog();
+      stopRecoveryDeadline();
     };
   }, [
     currentStream,
     playbackUri,
     playbackSessionId,
-    playbackSessionCreatedAt,
-    playbackSessionTimeoutBudgetMs,
+    playbackCandidateId,
+    playbackAttemptId,
+    reportStall,
     hlsAdapter,
+    controllerPlayer,
+    isCurrentLease,
     player,
+    mediaAdapter,
+    handleFirstFrameRendered,
+    dispatchRuntimeViewEvent,
     recordDiagnostic,
     setBuffering,
     setFallbackStatusMessage,
@@ -1477,6 +1582,34 @@ export default function PlayerScreen() {
     tryAdvanceToFallback,
   ]);
 
+  const handlePlaybackIntent = useCallback(
+    (intent: "play" | "pause") =>
+      applyPlaybackIntent(intent, {
+        current: isCurrentLease(),
+        stream: currentStream,
+        pausedStream: pausedFallbackStreamRef,
+        pending: pendingFallbackRestoreRef.current,
+        pause: () => mediaAdapter.pause(),
+      }),
+    [currentStream, isCurrentLease, mediaAdapter, pendingFallbackRestoreRef],
+  );
+  const handleSeekIntent = useCallback(
+    (position: number, source: "command" | "sync") => {
+      if (!isCurrentLease() || !Number.isFinite(position) || position < 0)
+        return false;
+      const pending = pendingFallbackRestoreRef.current;
+      if (!pending) return true;
+      if (source === "sync" && Math.abs(pending.resumeAt - position) <= 3)
+        return false;
+      if (pending.resumeAt !== position) {
+        pending.resumeAt = position;
+        fallbackSeekControllerRef.current?.abort();
+      }
+      return false;
+    },
+    [isCurrentLease, pendingFallbackRestoreRef],
+  );
+
   const {
     audioTracks,
     subtitles: engineSubtitles,
@@ -1500,6 +1633,8 @@ export default function PlayerScreen() {
     originalLanguage,
   } = usePlayerController({
     player: controllerPlayer,
+    onPlaybackIntent: handlePlaybackIntent,
+    onSeekIntent: handleSeekIntent,
     commitSeek: commitMediaSeek,
     readMediaSnapshot,
     playbackUri,
@@ -1515,15 +1650,25 @@ export default function PlayerScreen() {
 
   useEffect(() => {
     const pending = pendingFallbackRestoreRef.current;
-    if (!pending || !player || !playbackUri) return;
+    if (!pending || !controllerPlayer || !playbackUri) return;
     const sourceKey = `${playbackCandidateId || "legacy"}:${playbackUri}`;
     if (sourceKey === pending.sourceUri) return;
 
+    if (!pending.shouldPlay) pausedFallbackStreamRef.current = currentStream;
     let restored = false;
     let restoring = false;
     const controller = new AbortController();
-    const restore = async (status: string | undefined = player.status) => {
-      if (restored || restoring || status !== "readyToPlay") return;
+    const restore = async (
+      status: string | undefined = controllerPlayer.status,
+    ) => {
+      if (
+        restored ||
+        restoring ||
+        status !== "readyToPlay" ||
+        !isCurrentLease() ||
+        pendingFallbackRestoreRef.current !== pending
+      )
+        return;
       restoring = true;
       restored = true;
       const sourceDuration =
@@ -1533,32 +1678,69 @@ export default function PlayerScreen() {
           : undefined) ||
         mediaInfo?.durationHintSeconds ||
         mediaAdapter.snapshot().duration;
-      const resumeAt = resolveFallbackResumePosition(pending, sourceDuration);
       let actualPosition: number;
       try {
-        actualPosition = await commitMediaSeek(resumeAt, {
+        actualPosition = await restoreLatestFallbackPosition({
+          pending,
           signal: controller.signal,
+          isCurrent: () =>
+            isCurrentLease() && pendingFallbackRestoreRef.current === pending,
+          seekController: fallbackSeekControllerRef,
+          seek: (position, signal) =>
+            commitMediaSeek(
+              resolveFallbackResumePosition(
+                { ...pending, resumeAt: position },
+                sourceDuration,
+              ),
+              { signal },
+            ),
         });
       } catch {
-        if (!controller.signal.aborted) {
+        if (!controller.signal.aborted && isCurrentLease()) {
           recordDiagnostic({ type: "seek", outcome: "failed" });
+          if (pendingFallbackRestoreRef.current === pending) {
+            pausedFallbackStreamRef.current = currentStream;
+            mediaAdapter.pause();
+            setRuntimeFailure(
+              createPlaybackRuntimeError("SOURCE_UNAVAILABLE", undefined, {
+                retryable: true,
+                shouldFallback: false,
+              }),
+            );
+            setBuffering(false);
+          }
         }
-        pendingFallbackRestoreRef.current = null;
+        if (
+          !controller.signal.aborted &&
+          isCurrentLease() &&
+          pendingFallbackRestoreRef.current === pending
+        ) {
+          pendingFallbackRestoreRef.current = null;
+        }
         return;
       }
-      if (controller.signal.aborted) return;
+      if (
+        controller.signal.aborted ||
+        !isCurrentLease() ||
+        pendingFallbackRestoreRef.current !== pending
+      )
+        return;
       recordExplicitSeek(actualPosition);
       dispatchRuntimeViewEvent({ type: "fallback_media_ready" });
+      pendingFallbackRestoreRef.current = null;
       if (pending.shouldPlay) {
+        pausedFallbackStreamRef.current = null;
         mediaAdapter.play();
       } else {
         mediaAdapter.pause();
       }
-      pendingFallbackRestoreRef.current = null;
     };
-    const statusSubscription = player.addListener?.(
+    const statusSubscription = controllerPlayer.addListener?.(
       "statusChange",
-      ({ status }: { status?: string }) => restore(status),
+      (payload?: Record<string, unknown>) =>
+        restore(
+          typeof payload?.status === "string" ? payload.status : undefined,
+        ),
     );
     restore();
     return () => {
@@ -1569,7 +1751,12 @@ export default function PlayerScreen() {
     mediaAdapter,
     playbackCandidateId,
     playbackUri,
-    player,
+    controllerPlayer,
+    pendingFallbackRestoreRef,
+    currentStream,
+    isCurrentLease,
+    setRuntimeFailure,
+    setBuffering,
     playbackAttemptId,
     playbackSessionId,
     mediaInfo?.durationHintSeconds,
@@ -2654,8 +2841,10 @@ export default function PlayerScreen() {
             focusColor={cinematicTheme.focus}
             onControlFocusChange={setControlsFocused}
             onPlayPause={() => {
-              if (previewControls) return;
-              if (mediaAdapter.snapshot().playing) mediaAdapter.pause();
+              if (previewControls || pendingFallbackRestoreRef.current) return;
+              const intent = mediaAdapter.snapshot().playing ? "pause" : "play";
+              if (!handlePlaybackIntent(intent)) return;
+              if (intent === "pause") mediaAdapter.pause();
               else mediaAdapter.play();
             }}
           />

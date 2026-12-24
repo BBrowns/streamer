@@ -555,4 +555,34 @@ describe("PlaybackPlannerV3Service", () => {
 
     expect(plan.selectedCandidate?.route.executionTarget).toBe("on-device");
   });
+  it("uses the special episode ID and selection hints for S0E2", async () => {
+    vi.mocked(aggregatorService.getStreams).mockResolvedValue([
+      {
+        url: "https://cdn.example.test/special.1080p.h264.aac.mp4",
+        title: "Special.1080p.H264.AAC.mp4",
+        resolution: "1080p",
+      },
+    ] as Stream[]);
+    const plan = await service.createPlanV3(
+      "user-1",
+      request([node()], {
+        type: "series",
+        id: "series-special",
+        season: 0,
+        episode: 2,
+      }),
+      "req-special",
+    );
+    expect(aggregatorService.getStreamDiscovery).toHaveBeenCalledWith(
+      "user-1",
+      "series",
+      "series-special:0:2",
+      "req-special",
+      { requireComplete: true },
+    );
+    expect(plan.selectedCandidate?.stream.fileSelectionHints).toMatchObject({
+      season: 0,
+      episode: 2,
+    });
+  });
 });

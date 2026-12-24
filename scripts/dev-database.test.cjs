@@ -152,6 +152,7 @@ test("Compose startup addresses only the db service and waits for PostgreSQL", a
   const commands = [];
 
   await startComposeDatabase({
+    checkLayout: () => ({}),
     commandRunner: async (command, args) => {
       commands.push([command, args]);
       return 0;
@@ -161,14 +162,14 @@ test("Compose startup addresses only the db service and waits for PostgreSQL", a
   });
 
   assert.deepEqual(commands, [
-    ["docker", ["compose", "up", "-d", "db"]],
+    ["docker", ["compose", "up", "-d", "db19"]],
     [
       "docker",
       [
         "compose",
         "exec",
         "-T",
-        "db",
+        "db19",
         "pg_isready",
         "-U",
         "streamer",
@@ -182,6 +183,29 @@ test("Compose startup addresses only the db service and waits for PostgreSQL", a
     false,
     "the local API container must not be started by the database helper",
   );
+});
+
+test("prepare blocks an ambiguous layout before starting Compose or synchronizing", async () => {
+  const commands = [];
+  await assert.rejects(
+    prepareDevelopmentDatabase({
+      configuration: {
+        mode: "auto",
+        target: { hostname: "localhost", port: 5432, isLoopback: true },
+      },
+      canConnect: async () => false,
+      checkLayout: () => {
+        throw new Error("PostgreSQL layout is existing or ambiguous");
+      },
+      commandRunner: async (...args) => {
+        commands.push(args);
+        return 0;
+      },
+      log: () => {},
+    }),
+    /PostgreSQL layout/,
+  );
+  assert.deepEqual(commands, []);
 });
 
 test("prepare synchronizes a reachable loopback development database", async () => {

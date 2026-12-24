@@ -1,5 +1,5 @@
 import React from "react";
-import { fireEvent, render } from "@testing-library/react-native";
+import { fireEvent, render, within } from "@testing-library/react-native";
 import { StyleSheet } from "react-native";
 import {
   PlayerSettingsModal,
@@ -99,6 +99,7 @@ describe("PlayerSettingsModal", () => {
     const screen = await render(
       <PlayerSettingsModal
         visible
+        accent="#543C2C"
         onClose={jest.fn()}
         audioTracks={[]}
         subtitles={[]}
@@ -141,6 +142,16 @@ describe("PlayerSettingsModal", () => {
     expect(onSelectPlaybackRate).toHaveBeenCalledWith(1.5);
     expect(screen.getByLabelText("player.settings.speed: 0.75x")).toBeTruthy();
     await fireEvent.press(screen.getByLabelText("Subtitles"));
+    expect(
+      StyleSheet.flatten(screen.getByLabelText("Subtitles").props.style)
+        .borderBottomColor,
+    ).toBe(playerChrome.focus);
+    expect(
+      within(screen.getByLabelText("Automatic behavior: Auto")).getByTestId(
+        "player-setting-selection-mark",
+        { includeHiddenElements: true },
+      ),
+    ).toBeTruthy();
     await fireEvent.press(screen.getByLabelText("Automatic behavior: Always"));
     await fireEvent.press(screen.getByLabelText("Text size: Large"));
     await fireEvent.press(screen.getByLabelText("Background opacity: 50%"));

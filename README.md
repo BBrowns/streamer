@@ -82,12 +82,52 @@ JWT_SECRET=<a-long-random-secret-minimum-32-chars>
 npm run dev:db
 ```
 
-This starts and waits for Compose's `db` service only. It does not start the
+PostgreSQL 19 uses a separate volume. Before first use, inventory existing
+containers (including stopped ones) and volumes with `docker container ls -a`,
+`docker volume ls`, and `docker volume inspect <volume>`. Identify the actual
+source mount with `docker container inspect <container> --format '{{json .Mounts}}'`.
+An old PostgreSQL 17 volume or an anonymous PostgreSQL 19 parent volume must
+be backed up and recovered separately before switching. Never attach it to the
+new major or delete it as part of startup.
+
+For a **new, empty installation**, explicitly choose the project and its
+new volume after inventory, for example
+
+```bash
+export COMPOSE_PROJECT_NAME=streamer-postgres19
+export STREAMER_POSTGRES19_PREFIX=streamer-postgres19
+npm run dev:db
+```
+
+The launcher checks the project, container and volumes before Compose starts.
+After `docker compose down`, a retained volume requires the same explicit
+project prefix. The launcher checks its PostgreSQL 19 data read-only using the
+pinned local image before restarting. A missing image, unexpected data or an
+ambiguous layout blocks startup. Preserve the volume and inspect it before
+retrying. Direct Compose also requires
+`STREAMER_POSTGRES19_PREFIX` to be set explicitly. The new project uses `db19` and `server19` with
+`streamer-db-19` and `streamer-server-19`. These identities keep the legacy
+database and server separate. Do not override the project name to the legacy
+project or use Compose's orphan-removal options. Direct Compose bypasses the
+launcher check, so perform the same inventory before using it. Do not select
+an old volume. Keep the chosen project name consistent on subsequent starts.
+
+For an existing installation, stop application writes and record the source
+container, PostgreSQL version, actual data directory and mount. Take a logical
+backup with the source version's `pg_dump` and retain the original volume.
+Restore into a separately initialized PostgreSQL 19 database using the 19
+tools, then compare counts, keys, relations and control values. Rehearse with
+the isolated restore script before switching. If validation fails, keep writes
+stopped, reconnect the original version to its original volume and verify
+readability before resuming. Never write to the restored target while switching
+back. A real migration requires a separate authorized operation.
+
+This starts and waits for Compose's `db19` service only. It does not start the
 containerised API service and therefore cannot conflict with local
 `npm run dev:server` on port 3001. It also never changes the schema by itself.
 
 `npm run dev:server` performs the same preflight for a loopback
-`DATABASE_URL`: if PostgreSQL is unavailable, it starts only Compose's `db`
+`DATABASE_URL`: if PostgreSQL is unavailable, it starts only Compose's `db19`
 service and waits for it. It then runs a non-destructive Prisma schema sync for
 that loopback development database, so additive schema changes are ready before
 the API starts. Prisma will refuse changes that require explicit data-loss

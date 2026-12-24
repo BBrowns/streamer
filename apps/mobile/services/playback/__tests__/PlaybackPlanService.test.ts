@@ -803,4 +803,75 @@ describe("PlaybackPlanService", () => {
       },
     ]);
   });
+  it.each(["play", "download", "cast"] as const)(
+    "keeps S0E2 and S1E2 separate in warm %s plans in both orders",
+    async (action) => {
+      const plan = makePlaybackPlan({
+        state: "ready",
+        plan: {
+          mode: "direct",
+          selectedCandidate: makePlannedMediaCandidate(),
+          fallbackCandidates: [],
+        },
+      });
+      (api.post as jest.Mock).mockResolvedValue({ data: plan });
+      for (const order of [
+        [0, 1],
+        [1, 0],
+      ]) {
+        resetPlaybackPlanCacheForTests();
+        (api.post as jest.Mock).mockClear();
+        for (const season of [...order, ...order]) {
+          await getPlaybackPlan({
+            type: "series",
+            id: "series-special",
+            season,
+            episode: 2,
+            action,
+          });
+        }
+        expect(api.post).toHaveBeenCalledTimes(2);
+        expect(
+          (api.post as jest.Mock).mock.calls.map((call) => call[1].season),
+        ).toEqual(order);
+        expect(
+          (api.post as jest.Mock).mock.calls.map((call) => call[1].episode),
+        ).toEqual([2, 2]);
+      }
+    },
+  );
+
+  it.each([
+    [undefined, 2],
+    [0, undefined],
+    [-1, 2],
+    [0.5, 2],
+    [0, 0],
+    [0, 1.5],
+    [0, -2],
+  ])(
+    "omits incomplete or invalid series coordinates %s/%s",
+    async (season, episode) => {
+      (api.post as jest.Mock).mockResolvedValue({
+        data: makePlaybackPlan({
+          state: "ready",
+          plan: {
+            mode: "direct",
+            selectedCandidate: makePlannedMediaCandidate(),
+            fallbackCandidates: [],
+          },
+        }),
+      });
+      await createPlaybackPlan({
+        type: "series",
+        id: "series-invalid",
+        season,
+        episode,
+        action: "play",
+      });
+      const payload = (api.post as jest.Mock).mock.calls[0][1];
+      expect(payload).not.toHaveProperty("season");
+      expect(payload).not.toHaveProperty("episode");
+    },
+  );
 });

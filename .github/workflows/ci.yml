@@ -152,6 +152,8 @@ jobs:
         run: npm run process:check
       - name: Test process assets and receipts
         run: npm run process:check:test
+      - name: Test PostgreSQL layout and restore safeguards
+        run: npm run dev:db:test
       - name: Generate process verification receipt
         run: npm run verify:change -- --focused --files scripts/validate-process-assets.mjs,scripts/verify-change.mjs,scripts/runtime-preflight.mjs,scripts/qa-run.mjs --output artifacts/verification/process-evidence.json
       - name: Upload process evidence
@@ -374,6 +376,19 @@ jobs:
           --health-interval 10s
           --health-timeout 5s
           --health-retries 5
+      postgres19:
+        image: postgres:19-alpine@sha256:5ff02674c0b20dbb699e58729e56619dec69c9f3f691f303b629c0326f552c89
+        env:
+          POSTGRES_USER: streamer
+          POSTGRES_PASSWORD: streamer_dev
+          POSTGRES_DB: streamer_db
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
     env:
       DATABASE_URL: postgresql://streamer:streamer_dev@localhost:5432/streamer_db?schema=public
       STREAMER_TEST_DATABASE_URL: postgresql://streamer:streamer_dev@localhost:5432/streamer_db?schema=public
@@ -396,6 +411,14 @@ jobs:
       - name: Run Tests with Coverage
         run: npm run test --workspace=server -- --coverage
         env:
+          LOG_LEVEL: silent
+      - name: Verify retained PostgreSQL 19 volume safely
+        run: node scripts/check-postgres-layout.docker.mjs
+      - name: Run PostgreSQL 19 integration tests
+        run: npm run test:server:integration
+        env:
+          DATABASE_URL: postgresql://streamer:streamer_dev@localhost:5433/streamer_db?schema=public
+          STREAMER_TEST_DATABASE_URL: postgresql://streamer:streamer_dev@localhost:5433/streamer_db?schema=public
           LOG_LEVEL: silent
       - name: Upload coverage
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -21,10 +21,7 @@ export const sessionController = {
       (c.req as any).valid("json"),
     );
 
-    await sessionService.updateSession(userId, deviceId, {
-      ...body,
-      deviceId,
-    });
+    await sessionService.updateSession(userId, deviceId, body);
     return c.json({ success: true });
   },
 

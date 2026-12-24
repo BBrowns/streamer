@@ -266,8 +266,11 @@ describe("PlaybackSessionPlaybackService", () => {
   });
 
   afterEach(() => {
-    const sessionId = usePlaybackSessionStore.getState().activeSessionId;
-    if (sessionId) cancelPlaybackSession(sessionId, "Test cleanup.");
+    for (const sessionId of Object.keys(
+      usePlaybackSessionStore.getState().sessions,
+    )) {
+      cancelPlaybackSession(sessionId, "Test cleanup.");
+    }
     usePlaybackSessionStore.getState().clearAllSessions();
   });
 
@@ -1198,7 +1201,14 @@ describe("PlaybackSessionPlaybackService", () => {
     const fallbackPreparation = new Promise<string>((resolve) => {
       resolveFallback = resolve;
     });
-    const fallbackEngine = makeEngine(() => fallbackPreparation);
+    let startedFallback!: () => void;
+    const fallbackStarted = new Promise<void>((resolve) => {
+      startedFallback = resolve;
+    });
+    const fallbackEngine = makeEngine(() => {
+      startedFallback();
+      return fallbackPreparation;
+    });
     resolveEngine.mockImplementation((stream) =>
       stream.url === primary.url ? primaryEngine : fallbackEngine,
     );
@@ -1227,14 +1237,7 @@ describe("PlaybackSessionPlaybackService", () => {
     );
 
     expect(secondAdvance).toBe(firstAdvance);
-    for (
-      let turn = 0;
-      turn < 10 &&
-      !jest.mocked(fallbackEngine.getPlaybackUri).mock.calls.length;
-      turn += 1
-    ) {
-      await Promise.resolve();
-    }
+    await fallbackStarted;
     expect(fallbackEngine.getPlaybackUri).toHaveBeenCalledTimes(1);
     resolveFallback(fallback.url!);
     await expect(Promise.all([firstAdvance, secondAdvance])).resolves.toEqual([
@@ -1673,9 +1676,9 @@ describe("PlaybackSessionPlaybackService", () => {
         uri: "http://bridge.test/api/gateway/jobs/job-1/stream",
       });
       expect(engine.stop).not.toHaveBeenCalled();
-      // The reducer timestamps use the fake clock. Clear the completed test
-      // session before restoring real time so shared afterEach cleanup cannot
-      // append an event with an earlier wall-clock timestamp.
+      // Release the lease and its monotonic budget while the fake clock is
+      // still active, before removing the session from the store.
+      cancelPlaybackSession(session.id, "Test cleanup.");
       usePlaybackSessionStore.getState().clearAllSessions();
     } finally {
       jest.useRealTimers();
